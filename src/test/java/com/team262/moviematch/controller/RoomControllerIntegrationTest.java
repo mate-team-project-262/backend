@@ -4,19 +4,29 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.team262.moviematch.MySqlTestConfiguration;
 import com.team262.moviematch.dto.room.request.CreateRoomRequest;
+import com.team262.moviematch.exception.ex.ExternalServiceException;
+import com.team262.moviematch.model.DeckBuildStatus;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
 import com.team262.moviematch.model.RoomStatus;
 import com.team262.moviematch.repository.ParticipantRepository;
 import com.team262.moviematch.repository.RoomRepository;
+import com.team262.moviematch.repository.RoomTitleRepository;
 import com.team262.moviematch.repository.VoteRepository;
 import com.team262.moviematch.service.ParticipantTokenService;
 import com.team262.moviematch.service.RoomService;
+import com.team262.moviematch.service.deck.DeckCandidateSelector;
+import com.team262.moviematch.service.game.GameStartTxService;
+import com.team262.moviematch.service.game.StartPlan;
 import com.team262.moviematch.util.RoomCodeGenerator;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -30,6 +40,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -48,7 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "tmdb.base-url=https://example.invalid", "tmdb.api-key=test-placeholder",
-        "room.max-participants=5", "title.source=stub"
+        "room.max-participants=5", "title.source=stub", "room.deck-build-recovery-cron=-"
 })
 @AutoConfigureMockMvc
 @Import(MySqlTestConfiguration.class)
@@ -59,6 +71,12 @@ class RoomControllerIntegrationTest {
     @Autowired private ParticipantRepository participants;
     @Autowired private VoteRepository votes;
     @Autowired private RoomService roomService;
+    @Autowired private RoomTitleRepository roomTitles;
+    @Autowired private GameStartTxService startTx;
+    @MockitoBean private Clock clock;
+    @MockitoSpyBean private DeckCandidateSelector selector;
+    private final AtomicReference<Instant> time =
+            new AtomicReference<>(Instant.parse("2026-12-05T12:00:00Z"));
     @MockitoBean private RoomCodeGenerator codeGenerator;
     @MockitoSpyBean private ParticipantTokenService tokenService;
 
@@ -66,6 +84,7 @@ class RoomControllerIntegrationTest {
     void setUp() {
         // Database cascades remove participants and genres from previous committed requests.
         rooms.deleteAllInBatch();
+        when(clock.instant()).thenAnswer(invocation -> time.get());
         when(codeGenerator.generateCode()).thenReturn("K7M2QX");
     }
 
@@ -143,6 +162,7 @@ class RoomControllerIntegrationTest {
         assertThat(response.at("/preferences/genreIds")).isEmpty();
         mvc.perform(get("/rooms/K7M2QX").header("X-Participant-Token", token(response)))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deckBuildStatus").value("IDLE"))
                 .andExpect(jsonPath("$.participantCount").value(1))
                 .andExpect(jsonPath("$.preferences.genreIds").isEmpty());
     }
@@ -393,6 +413,163 @@ class RoomControllerIntegrationTest {
                     .containsExactly(next);
             assertThat(participants.findByToken(host)).isEmpty();
         }
+    }
+
+    @Test
+    void persistedClaimExpiresInGetAndCanBeRetriedBeforeRecoveryRuns() throws Exception {
+        String host = prepareGame();
+        StartPlan abandoned = startTx.claimStart("K7M2QX", participants.findByToken(host).orElseThrow());
+
+        assertThat(currentRoom().getDeckBuildExpiresAt()).isEqualTo(abandoned.expiresAt());
+        assertThat(currentRoom().getDeckBuildToken()).isEqualTo(abandoned.token());
+        assertThat(roomTitles.countByRoomId(abandoned.roomId())).isZero();
+        expectLobbyStatus(host, "BUILDING");
+
+        time.set(abandoned.expiresAt());
+        expectLobbyStatus(host, "FAILED");
+        assertThat(currentRoom().getDeckBuildStatus()).isEqualTo(DeckBuildStatus.BUILDING);
+
+        start(host).andExpect(status().isOk()).andExpect(jsonPath("$.deckSize").value(20));
+        mvc.perform(get("/rooms/K7M2QX").header("X-Participant-Token", host))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VOTING"))
+                .andExpect(jsonPath("$.deckBuildStatus").value("READY"));
+        assertThat(roomTitles.countByRoomId(abandoned.roomId())).isEqualTo(20);
+        assertThat(currentRoom().getDeckBuildToken()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void recoveryFailsExpiredAndIncompleteClaims(boolean missingToken) throws Exception {
+        String host = prepareGame();
+        StartPlan abandoned = startTx.claimStart("K7M2QX", participants.findByToken(host).orElseThrow());
+        startTx.recoverExpiredBuilds();
+        assertThat(currentRoom().getDeckBuildStatus()).isEqualTo(DeckBuildStatus.BUILDING);
+
+        Room legacy = new Room("ABCD23");
+        legacy.beginDeckBuild(missingToken ? null : "legacy",
+                missingToken ? abandoned.expiresAt().plusSeconds(120) : null);
+        rooms.saveAndFlush(legacy);
+
+        time.set(abandoned.expiresAt());
+        startTx.recoverExpiredBuilds();
+        for (Long roomId : List.of(abandoned.roomId(), legacy.getId())) {
+            Room recovered = rooms.findById(roomId).orElseThrow();
+            assertThat(recovered.getStatus()).isEqualTo(RoomStatus.LOBBY);
+            assertThat(recovered.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.FAILED);
+            assertThat(recovered.getDeckBuildToken()).isNull();
+        }
+    }
+
+    @Test
+    void timeoutFromLateSuccessCommitsFailureBeforeReturningConflict() throws Exception {
+        String host = prepareGame();
+        doAnswer(invocation -> {
+            time.updateAndGet(now -> now.plusSeconds(120));
+            return invocation.callRealMethod();
+        }).when(selector).select(any(), any(), any());
+
+        start(host).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("START_FAILED"))
+                .andExpect(jsonPath("$.fieldErrors").isEmpty());
+        assertThat(currentRoom().getDeckBuildStatus()).isEqualTo(DeckBuildStatus.FAILED);
+        assertThat(roomTitles.countByRoomId(currentRoom().getId())).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void lateTmdbResultCannotChangeRetry(boolean tmdbFails) throws Exception {
+        String host = prepareGame();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            entered.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            if (tmdbFails) {
+                throw new ExternalServiceException();
+            }
+            return invocation.callRealMethod();
+        }).doCallRealMethod().when(selector).select(any(), any(), any());
+
+        try (var requests = Executors.newSingleThreadExecutor()) {
+            var original = requests.submit(() -> start(host));
+            StartPlan retry;
+            try {
+                assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+                String originalToken = currentRoom().getDeckBuildToken();
+                assertThat(originalToken).isNotBlank();
+                time.updateAndGet(now -> now.plusSeconds(120));
+                retry = startTx.claimStart("K7M2QX", participants.findByToken(host).orElseThrow());
+                assertThat(retry.token()).isNotEqualTo(originalToken);
+            } finally {
+                release.countDown();
+            }
+
+            original.get(10, TimeUnit.SECONDS).andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("START_FAILED"));
+            assertThat(currentRoom().getDeckBuildToken()).isEqualTo(retry.token());
+            expectLobbyStatus(host, "BUILDING");
+            assertThat(roomTitles.countByRoomId(retry.roomId())).isZero();
+        }
+    }
+
+    @Test
+    void parallelStartsSaveOneDeck() throws Exception {
+        String host = prepareGame();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            entered.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            return invocation.callRealMethod();
+        }).when(selector).select(any(), any(), any());
+
+        try (var requests = Executors.newSingleThreadExecutor()) {
+            var first = requests.submit(() -> start(host));
+            try {
+                assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+                start(host).andExpect(status().isConflict())
+                        .andExpect(jsonPath("$.code").value("ROOM_ALREADY_STARTED"));
+            } finally {
+                release.countDown();
+            }
+            first.get(10, TimeUnit.SECONDS).andExpect(status().isOk());
+        }
+
+        verify(selector).select(any(), any(), any());
+        assertThat(currentRoom().getStatus()).isEqualTo(RoomStatus.VOTING);
+        assertThat(roomTitles.countByRoomId(currentRoom().getId())).isEqualTo(20);
+    }
+
+    @Test
+    void tmdbFailureRetainsBadGatewayAndAllowsRetry() throws Exception {
+        String host = prepareGame();
+        doThrow(new ExternalServiceException()).doCallRealMethod().when(selector).select(any(), any(), any());
+
+        start(host).andExpect(status().isBadGateway()).andExpect(jsonPath("$.code").value("TMDB_UNAVAILABLE"));
+        assertThat(currentRoom().getDeckBuildStatus()).isEqualTo(DeckBuildStatus.FAILED);
+        expectLobbyStatus(host, "FAILED");
+        start(host).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VOTING"));
+    }
+
+    private String prepareGame() throws Exception {
+        String host = token(create("{\"displayName\":\"Host\"}"));
+        join("Guest");
+        return host;
+    }
+
+    private Room currentRoom() {
+        return rooms.findByCodeIgnoreCase("K7M2QX").orElseThrow();
+    }
+
+    private ResultActions start(String host) throws Exception {
+        return mvc.perform(post("/rooms/K7M2QX/start").header("X-Participant-Token", host));
+    }
+
+    private void expectLobbyStatus(String host, String buildStatus) throws Exception {
+        mvc.perform(get("/rooms/K7M2QX").header("X-Participant-Token", host))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LOBBY"))
+                .andExpect(jsonPath("$.deckBuildStatus").value(buildStatus));
     }
 
     private String join(String name) throws Exception {

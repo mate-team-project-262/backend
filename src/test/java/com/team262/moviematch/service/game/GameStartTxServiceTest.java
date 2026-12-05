@@ -16,9 +16,12 @@ import com.team262.moviematch.repository.RoomRepository;
 import com.team262.moviematch.repository.RoomTitleRepository;
 import com.team262.moviematch.repository.TitleRepository;
 import com.team262.moviematch.service.ParticipantAccessService;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.Test;
@@ -50,8 +53,15 @@ class GameStartTxServiceTest {
     RoomTitleRepository roomTitleRepository;
     @Mock
     TitleRepository titleRepository;
+    @Mock
+    Clock clock;
     @InjectMocks
     GameStartTxService service;
+
+    private static final Instant NOW = Instant.parse("2026-12-05T12:00:00Z");
+    private static final Instant DEADLINE = NOW.plusSeconds(120);
+    private static final List<Long> TITLE_IDS = LongStream.rangeClosed(1, 20).boxed().toList();
+    private final StartPlan plan = new StartPlan(1L, "attempt-a", DEADLINE, ContentType.MOVIES, Set.of(), null);
 
     private Room room() {
         Room room = new Room("K7M2QX");
@@ -81,7 +91,7 @@ class GameStartTxServiceTest {
                 .satisfies(t -> assertThat(codeOf(t))
                         .isEqualTo(ErrorCode.NOT_HOST));
 
-        verify(roomRepository, never()).claimDeckBuild(any());
+        assertThat(room.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.IDLE);
     }
 
     @Test
@@ -116,7 +126,7 @@ class GameStartTxServiceTest {
     }
 
     @Test
-    void lostClaim_isConflict() {
+    void activeClaim_isConflict() {
         Room room = room();
         Participant p = participant(room, true);
 
@@ -126,8 +136,8 @@ class GameStartTxServiceTest {
         when(participantRepository.countByRoom(room))
                 .thenReturn(2L);
 
-        when(roomRepository.claimDeckBuild(1L))
-                .thenReturn(0);
+        room.beginDeckBuild(plan.token(), DEADLINE);
+        when(clock.instant()).thenReturn(NOW);
 
         assertThatThrownBy(() -> service.claimStart("K7M2QX", p))
                 .satisfies(t -> assertThat(codeOf(t))
@@ -149,12 +159,15 @@ class GameStartTxServiceTest {
         when(participantRepository.countByRoom(room))
                 .thenReturn(2L);
 
-        when(roomRepository.claimDeckBuild(1L))
-                .thenReturn(1);
+        when(clock.instant()).thenReturn(NOW);
 
         StartPlan plan = service.claimStart("K7M2QX", p);
 
         assertThat(plan.roomId()).isEqualTo(1L);
+        assertThat(plan.expiresAt()).isEqualTo(DEADLINE);
+        assertThat(plan.token()).isNotBlank().isEqualTo(room.getDeckBuildToken());
+        assertThat(room.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.BUILDING);
+        assertThat(room.getStatus()).isEqualTo(RoomStatus.LOBBY);
         assertThat(plan.contentType()).isEqualTo(ContentType.TV_SERIES);
         assertThat(plan.genreIds()).containsExactly(18);
         assertThat(plan.maxDurationMinutes()).isEqualTo(60);
@@ -163,7 +176,8 @@ class GameStartTxServiceTest {
     @Test
     void completeStart_savesTwentyCardsAndSwitchesToVoting() {
         Room room = room();
-        room.setDeckBuildStatus(DeckBuildStatus.BUILDING);
+        room.beginDeckBuild(plan.token(), DEADLINE);
+        when(clock.instant()).thenReturn(NOW);
 
         when(roomRepository.findLockedById(1L))
                 .thenReturn(Optional.of(room));
@@ -172,11 +186,7 @@ class GameStartTxServiceTest {
                 .thenAnswer(inv ->
                         new Title(inv.getArgument(0), ContentType.MOVIES, "t"));
 
-        List<Long> ids = LongStream.rangeClosed(1, 20)
-                .boxed()
-                .toList();
-
-        StartGameResponse response = service.completeStart(1L, ids);
+        StartGameResponse response = service.completeStart(plan, TITLE_IDS);
 
         assertThat(response.status()).isEqualTo(RoomStatus.VOTING);
         assertThat(response.deckSize()).isEqualTo(20);
@@ -202,12 +212,47 @@ class GameStartTxServiceTest {
         when(roomRepository.findLockedById(1L))
                 .thenReturn(Optional.of(room));
 
-        assertThatThrownBy(() -> service.completeStart(
-                1L,
-                LongStream.rangeClosed(1, 20).boxed().toList()))
+        when(clock.instant()).thenReturn(NOW);
+        assertThatThrownBy(() -> service.completeStart(plan, TITLE_IDS))
                 .satisfies(t -> assertThat(codeOf(t))
                         .isEqualTo(ErrorCode.ROOM_ALREADY_STARTED));
 
         verify(roomTitleRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void deadlineRejectsSuccessAndAllowsFailureToBeRecordedSeparately() {
+        Room room = room();
+        room.beginDeckBuild(plan.token(), DEADLINE);
+        when(roomRepository.findLockedById(1L)).thenReturn(Optional.of(room));
+        when(clock.instant()).thenReturn(DEADLINE);
+
+        assertThatThrownBy(() -> service.completeStart(plan, TITLE_IDS))
+                .isInstanceOfSatisfying(ConflictException.class,
+                        error -> assertThat(error.getCode()).isEqualTo(ErrorCode.START_FAILED));
+        verify(roomTitleRepository, never()).saveAll(any());
+        assertThat(room.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.BUILDING);
+
+        assertThat(service.markBuildFailed(plan)).isTrue();
+        assertThat(room.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.FAILED);
+        assertThat(room.getDeckBuildToken()).isNull();
+        assertThat(room.getStatus()).isEqualTo(RoomStatus.LOBBY);
+    }
+
+    @Test
+    void staleTokenCannotCompleteOrFailAnotherBuild() {
+        Room room = room();
+        room.beginDeckBuild("attempt-b", DEADLINE.plusSeconds(10));
+        when(roomRepository.findLockedById(1L)).thenReturn(Optional.of(room));
+        when(clock.instant()).thenReturn(NOW);
+
+        assertThatThrownBy(() -> service.completeStart(plan, TITLE_IDS))
+                .isInstanceOfSatisfying(ConflictException.class,
+                        error -> assertThat(error.getCode()).isEqualTo(ErrorCode.ROOM_ALREADY_STARTED));
+        assertThat(service.markBuildFailed(plan)).isFalse();
+        verify(roomTitleRepository, never()).saveAll(any());
+        assertThat(room.getStatus()).isEqualTo(RoomStatus.LOBBY);
+        assertThat(room.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.BUILDING);
+        assertThat(room.getDeckBuildToken()).isEqualTo("attempt-b");
     }
 }

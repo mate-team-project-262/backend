@@ -10,6 +10,7 @@ import com.team262.moviematch.model.RoomStatus;
 import com.team262.moviematch.service.deck.DeckCandidateSelector;
 import com.team262.moviematch.service.deck.TitleStoreService;
 import com.team262.moviematch.source.TmdbTitle;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.LongStream;
@@ -45,7 +46,8 @@ class GameStartServiceTest {
     @Mock
     Participant participant;
 
-    private final StartPlan plan = new StartPlan(1L, ContentType.MOVIES, Set.of(28), 120);
+    private final StartPlan plan = new StartPlan(1L, "attempt", Instant.EPOCH.plusSeconds(120),
+            ContentType.MOVIES, Set.of(28), 120);
 
     @Test
     void success_runsStepsInOrderAndReturnsResponse() {
@@ -59,7 +61,7 @@ class GameStartServiceTest {
         when(selector.select(eq(ContentType.MOVIES), any(), any()))
                 .thenReturn(cards);
         when(titleStore.storeAll(cards)).thenReturn(ids);
-        when(tx.completeStart(1L, ids)).thenReturn(expected);
+        when(tx.completeStart(plan, ids)).thenReturn(expected);
 
         assertThat(service.start("K7M2QX", participant)).isSameAs(expected);
 
@@ -68,7 +70,7 @@ class GameStartServiceTest {
         order.verify(tx).claimStart("K7M2QX", participant);
         order.verify(selector).select(eq(ContentType.MOVIES), any(), any());
         order.verify(titleStore).storeAll(cards);
-        order.verify(tx).completeStart(1L, ids);
+        order.verify(tx).completeStart(plan, ids);
 
         verify(tx, never()).markBuildFailed(any());
     }
@@ -84,7 +86,7 @@ class GameStartServiceTest {
         assertThatThrownBy(() -> service.start("K7M2QX", participant))
                 .isSameAs(boom);
 
-        verify(tx).markBuildFailed(1L);
+        verify(tx).markBuildFailed(plan);
         verify(titleStore, never()).storeAll(any());
         verify(tx, never()).completeStart(any(), any());
     }
@@ -99,14 +101,25 @@ class GameStartServiceTest {
         when(selector.select(any(), any(), any())).thenThrow(original);
 
         doThrow(new RuntimeException("db down"))
-                .when(tx).markBuildFailed(1L);
+                .when(tx).markBuildFailed(plan);
 
         assertThatThrownBy(() -> service.start("K7M2QX", participant))
                 .isSameAs(original);
 
-        verify(tx).markBuildFailed(1L);
+        verify(tx).markBuildFailed(plan);
     }
 
+
+    @Test
+    void tmdbFailureAfterDeadline_returnsStartFailed() {
+        when(tx.claimStart(any(), any())).thenReturn(plan);
+        when(selector.select(any(), any(), any())).thenThrow(new ExternalServiceException());
+        when(tx.markBuildFailed(plan)).thenReturn(true);
+
+        assertThatThrownBy(() -> service.start("K7M2QX", participant))
+                .isInstanceOfSatisfying(ConflictException.class,
+                        error -> assertThat(error.getCode()).isEqualTo(ErrorCode.START_FAILED));
+    }
 
     @Test
     void claimRejected_doesNotTouchTmdb() {

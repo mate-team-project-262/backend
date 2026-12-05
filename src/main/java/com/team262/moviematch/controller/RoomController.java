@@ -115,8 +115,7 @@ public class RoomController {
             security = @SecurityRequirement(name = OpenApiConfig.PARTICIPANT_TOKEN), responses = {
                 @ApiResponse(responseCode = "200", description = "Current room state",
                         content = @Content(mediaType = "application/json",
-                                schema = @Schema(implementation = RoomDetailsResponse.class),
-                                examples = @ExampleObject(value = RoomApiExamples.LOBBY_RESPONSE))),
+                                schema = @Schema(implementation = RoomDetailsResponse.class))),
                 @ApiResponse(responseCode = "401", description = "INVALID_TOKEN: the token is missing, blank, unknown "
                         + "or older than 24 hours. Obtain a valid token by creating or joining a room.",
                         content = @Content(mediaType = "application/json",

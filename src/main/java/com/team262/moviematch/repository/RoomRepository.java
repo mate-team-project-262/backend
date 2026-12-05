@@ -2,6 +2,7 @@ package com.team262.moviematch.repository;
 
 import com.team262.moviematch.model.Room;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -18,21 +19,15 @@ public interface RoomRepository extends JpaRepository<Room, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Room> findLockedByCodeIgnoreCase(String code);
 
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Modifying
     @Query("""
-        update Room r set r.deckBuildStatus = com.team262.moviematch.model.DeckBuildStatus.BUILDING
-        where r.id = :id
-          and r.status = com.team262.moviematch.model.RoomStatus.LOBBY
-          and r.deckBuildStatus in (com.team262.moviematch.model.DeckBuildStatus.IDLE,
-                                    com.team262.moviematch.model.DeckBuildStatus.FAILED)
-        """)
-    int claimDeckBuild(@Param("id") Long id);
-
-    @Modifying(clearAutomatically = true)
-    @Query("""
-        update Room r set r.deckBuildStatus = com.team262.moviematch.model.DeckBuildStatus.FAILED
-        where r.id = :id
+        update Room r
+        set r.deckBuildStatus = com.team262.moviematch.model.DeckBuildStatus.FAILED,
+            r.deckBuildToken = null, r.deckBuildExpiresAt = null
+        where r.status = com.team262.moviematch.model.RoomStatus.LOBBY
           and r.deckBuildStatus = com.team262.moviematch.model.DeckBuildStatus.BUILDING
+          and (r.deckBuildToken is null or r.deckBuildExpiresAt is null
+               or r.deckBuildExpiresAt <= :now)
         """)
-    int markDeckBuildFailed(@Param("id") Long id);
+    void expireDeckBuilds(@Param("now") Instant now);
 }
