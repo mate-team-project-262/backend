@@ -12,7 +12,6 @@ import com.team262.moviematch.exception.ex.NotFoundException;
 import com.team262.moviematch.mapper.ParticipantMapper;
 import com.team262.moviematch.mapper.RoomMapper;
 import com.team262.moviematch.model.ContentType;
-import com.team262.moviematch.model.DeckBuildStatus;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
 import com.team262.moviematch.model.RoomStatus;
@@ -22,6 +21,8 @@ import com.team262.moviematch.service.game.GameResultService;
 import com.team262.moviematch.service.impl.RoomServiceImpl;
 import com.team262.moviematch.util.RoomCodeGenerator;
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -96,6 +97,7 @@ class RoomServiceTest {
                 Mappers.getMapper(RoomMapper.class),
                 participantMapper,
                 transactions,
+                Clock.systemUTC(),
                 5
         );
     }
@@ -488,7 +490,7 @@ class RoomServiceTest {
     @Test
     void join_whileDeckIsBuilding_isRejected() {
         Room room = new Room("K7M2QX");
-        room.setDeckBuildStatus(DeckBuildStatus.BUILDING);
+        room.beginDeckBuild("test-attempt", Instant.now().plusSeconds(120));
         when(rooms.findLockedByCodeIgnoreCase("K7M2QX")).thenReturn(Optional.of(room));
 
         assertThatThrownBy(() -> service.joinRoom("K7M2QX",

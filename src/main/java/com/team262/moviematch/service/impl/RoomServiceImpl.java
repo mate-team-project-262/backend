@@ -22,6 +22,7 @@ import com.team262.moviematch.service.ParticipantTokenService;
 import com.team262.moviematch.service.RoomService;
 import com.team262.moviematch.service.game.GameResultService;
 import com.team262.moviematch.util.RoomCodeGenerator;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Value;
@@ -48,6 +49,7 @@ public class RoomServiceImpl implements RoomService {
     private final ParticipantMapper participantMapper;
     private final TransactionTemplate creationTransaction;
     private final int maxParticipants;
+    private final Clock clock;
 
     public RoomServiceImpl(RoomRepository roomRepository,
                            ParticipantRepository participantRepository,
@@ -55,7 +57,7 @@ public class RoomServiceImpl implements RoomService {
                            GameResultService gameResults,
                            RoomCodeGenerator codeGenerator,
                            RoomMapper mapper, ParticipantMapper participantMapper, PlatformTransactionManager transactionManager,
-                           @Value("${room.max-participants:5}") int maxParticipants) {
+                           Clock clock, @Value("${room.max-participants:5}") int maxParticipants) {
         this.roomRepository = roomRepository;
         this.participantRepository = participantRepository;
         this.tokenService = tokenService;
@@ -65,6 +67,7 @@ public class RoomServiceImpl implements RoomService {
         this.mapper = mapper;
         this.participantMapper = participantMapper;
         this.maxParticipants = maxParticipants;
+        this.clock = clock;
         this.creationTransaction = new TransactionTemplate(transactionManager);
         // A failed unique insert invalidates the transaction; retry the entire operation.
         this.creationTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -101,7 +104,8 @@ public class RoomServiceImpl implements RoomService {
                     "Participant does not belong to this room");
         }
         return mapper.toDetailsResponse(room,
-                participantRepository.findAllByRoomIdOrderByIdAsc(room.getId()), maxParticipants);
+                participantRepository.findAllByRoomIdOrderByIdAsc(room.getId()), maxParticipants,
+                room.deckBuildStatusAt(clock.instant()));
     }
 
     private boolean isRoomCodeCollision(DataIntegrityViolationException exception) {
@@ -182,7 +186,7 @@ public class RoomServiceImpl implements RoomService {
 
     private void validateRoom(Room room) {
         if (room.getStatus() != RoomStatus.LOBBY
-                || room.getDeckBuildStatus() == DeckBuildStatus.BUILDING) {
+                || room.deckBuildStatusAt(clock.instant()) == DeckBuildStatus.BUILDING) {
             throw new ConflictException(ErrorCode.ROOM_NOT_JOINABLE,
                     "Joining is closed because the game has started or is starting");
         }

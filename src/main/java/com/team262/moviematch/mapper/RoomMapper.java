@@ -7,6 +7,7 @@ import com.team262.moviematch.dto.room.response.ParticipantDto;
 import com.team262.moviematch.dto.room.response.ParticipantWithTokenDto;
 import com.team262.moviematch.dto.room.response.PreferencesResponse;
 import com.team262.moviematch.dto.room.response.RoomDetailsResponse;
+import com.team262.moviematch.model.DeckBuildStatus;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
 import com.team262.moviematch.service.RoomParticipantAvatarService;
@@ -61,5 +62,7 @@ public interface RoomMapper {
     @Mapping(target = "participantCount", expression = "java(participants.size())")
     @Mapping(target = "maxParticipants", source = "maxParticipants")
     @Mapping(target = "participants", expression = "java(List.copyOf(toParticipants(participants)))")
-    RoomDetailsResponse toDetailsResponse(Room room, List<Participant> participants, int maxParticipants);
+    @Mapping(target = "deckBuildStatus", source = "deckBuildStatus")
+    RoomDetailsResponse toDetailsResponse(Room room, List<Participant> participants, int maxParticipants,
+                                         DeckBuildStatus deckBuildStatus);
 }

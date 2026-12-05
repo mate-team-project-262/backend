@@ -88,6 +88,7 @@ Success: `200 OK`.
 ```json
 {
   "code": "K7M2QX", "status": "LOBBY",
+  "deckBuildStatus": "IDLE",
   "preferences": {"contentType": "MOVIES", "genreIds": [28,35], "maxDurationMinutes": 120},
   "participantCount": 2, "maxParticipants": 5,
   "participants": [
@@ -97,10 +98,32 @@ Success: `200 OK`.
 }
 ```
 
-Participants are ordered by ID. `participantCount` includes the host. GET also
-returns `VOTING`/`FINISHED`; this API does not implement transitions between statuses.
-Room codes are case-insensitive. Lobby responses contain no `roomId`, participant
-tokens or token issuance timestamps.
+Participants are ordered by ID. `participantCount` includes the host. Room codes
+are case-insensitive. Room details omit `roomId`, participant tokens and token
+issuance timestamps.
+
+| Room status | `deckBuildStatus` | Client behavior |
+| --- | --- | --- |
+| `LOBBY` | `IDLE` | Show the lobby |
+| `LOBBY` | `BUILDING` | Show Waiting while the deck is prepared |
+| `LOBBY` | `FAILED` | Show the lobby and let the host retry Start |
+| `VOTING` | `READY` | Open voting |
+| `FINISHED` | `READY` | Open results |
+
+GET reports `FAILED` as soon as a build reaches its deadline, even if the
+recovery job has yet to run.
+
+## Start the game
+
+Send `POST /rooms/{code}/start` with the host's `X-Participant-Token` and an empty
+body. A successful request returns `200 OK` with the room code, `status: VOTING`
+and `deckSize: 20`.
+
+Each accepted attempt has two minutes to reach deck completion. The room stays
+in `LOBBY` during preparation. The original request returns `409 START_FAILED`
+if its attempt expires and the connection is still open when processing resumes.
+The host may retry as soon as GET reports `FAILED`. An ordinary TMDB failure
+continues to return `502 TMDB_UNAVAILABLE` and the host may retry.
 
 ## Errors
 

@@ -41,9 +41,10 @@ public class GameController {
             description = "Requires the host's X-Participant-Token; there is no request body. "
                     + "Builds a deck of 20 titles from the room preferences, saves it and moves the room "
                     + "from LOBBY to VOTING. The call contacts TMDB and may take several seconds, so show "
-                    + "a loader and disable the Start button. Checks run in order: token, room existence, "
-                    + "room membership, host role, status LOBBY, at least 2 participants. "
-                    + "On any failure the room stays in LOBBY and the host may retry.",
+                    + "a loader while GET reports LOBBY with deckBuildStatus BUILDING. The attempt expires "
+                    + "after two minutes and the host can retry when GET reports LOBBY with FAILED. "
+                    + "Checks run in order: token, room existence, room membership, host role, status LOBBY, "
+                    + "at least 2 participants.",
             security = @SecurityRequirement(name = OpenApiConfig.PARTICIPANT_TOKEN), responses = {
                 @ApiResponse(responseCode = "200", description = "Game started, deck saved",
                         content = @Content(mediaType = "application/json",
@@ -71,8 +72,8 @@ public class GameController {
                 @ApiResponse(responseCode = "409", description = "ROOM_ALREADY_STARTED (status is not LOBBY "
                         + "or a start is in progress), NOT_ENOUGH_PARTICIPANTS (fewer than 2), "
                         + "NOT_ENOUGH_TITLES (fewer than 20 titles match the preferences) "
-                        + "or DECK_SELECTION_LIMIT (the deck could not be filled within the request budget). "
-                        + "The last two: change the preferences or retry.",
+                        + "or DECK_SELECTION_LIMIT (the deck could not be filled within the request budget), "
+                        + "or START_FAILED (this attempt exceeded its two-minute deadline).",
                         content = @Content(mediaType = "application/json",
                                 schema = @Schema(implementation = ErrorResponse.class), examples = {
                                     @ExampleObject(name = "Already started",

@@ -16,28 +16,33 @@ import com.team262.moviematch.repository.RoomRepository;
 import com.team262.moviematch.repository.RoomTitleRepository;
 import com.team262.moviematch.repository.TitleRepository;
 import com.team262.moviematch.service.ParticipantAccessService;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 public class GameStartTxService {
     static final int MIN_PARTICIPANTS = 2;
+    private static final Duration BUILD_TIMEOUT = Duration.ofMinutes(2);
 
     private final ParticipantAccessService accessService;
     private final RoomRepository roomRepository;
     private final ParticipantRepository participantRepository;
     private final RoomTitleRepository roomTitleRepository;
     private final TitleRepository titleRepository;
+    private final Clock clock;
 
-
-    // Transaction 1 (short): checks conditions and takes a position (BUILDING).
     @Transactional
     public StartPlan claimStart(String code, Participant participant) {
         Participant current = accessService.requireRoomMembershipForUpdate(code, participant);
@@ -52,27 +57,37 @@ public class GameStartTxService {
             throw new ConflictException(ErrorCode.NOT_ENOUGH_PARTICIPANTS,
                     "At least " + MIN_PARTICIPANTS + " participants are required");
         }
-        StartPlan plan = new StartPlan(room.getId(), room.getContentType(),
-                new HashSet<>(room.getGenreIds()), room.getMaxDurationMinutes());
-
-        if (roomRepository.claimDeckBuild(room.getId()) == 0) {
+        HashSet<Integer> genreIds = new HashSet<>(room.getGenreIds());
+        Instant now = clock.instant();
+        DeckBuildStatus status = room.deckBuildStatusAt(now);
+        if (status != DeckBuildStatus.IDLE && status != DeckBuildStatus.FAILED) {
             throw alreadyStarted();
         }
-        return plan;
+        String token = UUID.randomUUID().toString();
+        Instant expiresAt = now.plus(BUILD_TIMEOUT).truncatedTo(ChronoUnit.MICROS);
+        room.beginDeckBuild(token, expiresAt);
+        return new StartPlan(room.getId(), token, expiresAt, room.getContentType(),
+                genreIds, room.getMaxDurationMinutes());
     }
 
-
-    //Transaction 2 (short): room lock, encoding of 20 cards, VOTING.
     @Transactional(timeout = 10)
-    public StartGameResponse completeStart(Long roomId, List<Long> titleIds) {
+    public StartGameResponse completeStart(StartPlan plan, List<Long> titleIds) {
+        Room room = roomRepository.findLockedById(plan.roomId()).orElse(null);
+        Instant now = clock.instant();
+        if (plan.isExpiredAt(now)) {
+            throw startTimedOut();
+        }
+        if (room == null) {
+            throw new NotFoundException(ErrorCode.ROOM_NOT_FOUND, "Room not found");
+        }
+        if (!isCurrentBuild(room, plan)) {
+            throw alreadyStarted();
+        }
+        if (room.deckBuildStatusAt(now) == DeckBuildStatus.FAILED) {
+            throw startTimedOut();
+        }
         if (titleIds.size() != DeckProperties.SIZE) {
             throw new IllegalStateException("Deck must have " + DeckProperties.SIZE + " titles");
-        }
-        Room room = roomRepository.findLockedById(roomId).orElseThrow(
-                () -> new NotFoundException(ErrorCode.ROOM_NOT_FOUND, "Room not found"));
-        if (room.getStatus() != RoomStatus.LOBBY
-                || room.getDeckBuildStatus() != DeckBuildStatus.BUILDING) {
-            throw alreadyStarted();
         }
         List<RoomTitle> cards = IntStream.range(0, titleIds.size())
                 .mapToObj(position -> new RoomTitle(room,
@@ -81,15 +96,38 @@ public class GameStartTxService {
         roomTitleRepository.saveAll(cards);
 
         room.setStatus(RoomStatus.VOTING);
-        room.setDeckBuildStatus(DeckBuildStatus.READY);
-        room.setStartedAt(Instant.now());
+        room.finishDeckBuild(DeckBuildStatus.READY);
+        room.setStartedAt(now);
         room.setGameSessionId(UUID.randomUUID().toString());     // analytics: one id per started game
         return new StartGameResponse(room.getCode(), room.getStatus(), cards.size());
     }
-    //After an error: BUILDING -> FAILED (the room remains in the LOBBY; the host can retry).
+
     @Transactional
-    public void markBuildFailed(Long roomId) {
-        roomRepository.markDeckBuildFailed(roomId);
+    public boolean markBuildFailed(StartPlan plan) {
+        Room room = roomRepository.findLockedById(plan.roomId()).orElse(null);
+        Instant now = clock.instant();
+        if (room == null || !isCurrentBuild(room, plan)) {
+            return plan.isExpiredAt(now);
+        }
+        boolean expired = room.deckBuildStatusAt(now) == DeckBuildStatus.FAILED;
+        room.finishDeckBuild(DeckBuildStatus.FAILED);
+        return expired || plan.isExpiredAt(now);
+    }
+
+    @Scheduled(cron = "${room.deck-build-recovery-cron:*/15 * * * * *}")
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void recoverExpiredBuilds() {
+        roomRepository.expireDeckBuilds(clock.instant());
+    }
+
+    private boolean isCurrentBuild(Room room, StartPlan plan) {
+        return room.getStatus() == RoomStatus.LOBBY
+                && room.getDeckBuildStatus() == DeckBuildStatus.BUILDING
+                && plan.token().equals(room.getDeckBuildToken());
+    }
+
+    static ConflictException startTimedOut() {
+        return new ConflictException(ErrorCode.START_FAILED, "Deck preparation timed out. Please retry");
     }
 
     private ConflictException alreadyStarted() {

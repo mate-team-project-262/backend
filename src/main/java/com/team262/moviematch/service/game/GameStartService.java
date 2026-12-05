@@ -17,9 +17,6 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class GameStartService {
 
-
-    // It filters out sleazy headlines from the deeper reaches of Discover.
-
     static final int MIN_VOTE_COUNT = 100;
 
     private final GameStartTxService tx;
@@ -27,25 +24,28 @@ public class GameStartService {
     private final TitleStoreService titleStore;
 
     public StartGameResponse start(String code, Participant participant) {
-        StartPlan plan = tx.claimStart(code, participant);                // short transaction: BUILDING
+        StartPlan plan = tx.claimStart(code, participant);
         try {
             DiscoverFilters filters = new DiscoverFilters(
                     plan.genreIds(), plan.maxDurationMinutes(), MIN_VOTE_COUNT);
-            List<TmdbTitle> cards = selector.select(                 // TMDB, without transaction
+            List<TmdbTitle> cards = selector.select(
                     plan.contentType(), filters, ThreadLocalRandom.current());
-            List<Long> titleIds = titleStore.storeAll(cards);        // titles
-            return tx.completeStart(plan.roomId(), titleIds);        // short transaction: VOTING
+            List<Long> titleIds = titleStore.storeAll(cards);
+            return tx.completeStart(plan, titleIds);
         } catch (RuntimeException e) {
-            markFailedQuietly(plan.roomId());
-            throw e;                                      // the original error goes to the client
+            if (markFailedQuietly(plan)) {
+                throw GameStartTxService.startTimedOut();
+            }
+            throw e;
         }
     }
 
-    private void markFailedQuietly(Long roomId) {
+    private boolean markFailedQuietly(StartPlan plan) {
         try {
-            tx.markBuildFailed(roomId);
+            return tx.markBuildFailed(plan);
         } catch (RuntimeException e) {
-            log.error("Could not mark deck build as FAILED for room {}", roomId, e);
+            log.error("Could not mark deck build as FAILED for room {}", plan.roomId(), e);
+            return false;
         }
     }
 }

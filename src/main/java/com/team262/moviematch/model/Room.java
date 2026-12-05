@@ -61,6 +61,14 @@ public class Room {
     @Column(name = "deck_build_status", nullable = false, length = 16)
     private DeckBuildStatus deckBuildStatus = DeckBuildStatus.IDLE;
 
+    @Getter
+    @Column(name = "deck_build_token", length = 36)
+    private String deckBuildToken;
+
+    @Getter
+    @Column(name = "deck_build_expires_at")
+    private Instant deckBuildExpiresAt;
+
     @ElementCollection
     @CollectionTable(name = "room_genres", joinColumns = @JoinColumn(name = "room_id"))
     @Column(name = "genre_id", nullable = false)
@@ -119,6 +127,27 @@ public class Room {
 
     public Set<Integer> getGenreIds() {
         return genreIds;
+    }
+
+    public DeckBuildStatus deckBuildStatusAt(Instant now) {
+        if (deckBuildStatus == DeckBuildStatus.BUILDING
+                && (deckBuildToken == null || deckBuildExpiresAt == null
+                    || !now.isBefore(deckBuildExpiresAt))) {
+            return DeckBuildStatus.FAILED;
+        }
+        return deckBuildStatus;
+    }
+
+    public void beginDeckBuild(String token, Instant expiresAt) {
+        deckBuildStatus = DeckBuildStatus.BUILDING;
+        deckBuildToken = token;
+        deckBuildExpiresAt = expiresAt;
+    }
+
+    public void finishDeckBuild(DeckBuildStatus result) {
+        deckBuildStatus = result;
+        deckBuildToken = null;
+        deckBuildExpiresAt = null;
     }
 
     public Instant getStartedAt() {
