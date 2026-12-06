@@ -20,7 +20,7 @@ class TitleMapperTest {
                 "Overview", "/p.jpg", new BigDecimal("450.2"), new BigDecimal("8.3"), 167,
                 List.of(new TitleGenre(878, "Science Fiction"), new TitleGenre(null, "bez id")),
                 "Denis Villeneuve", List.of(), cast, "PG-13",
-                190_000_000L, 714_444_358L, "en");
+                190_000_000L, 714_444_358L, "en", 250);
     }
 
     private Title newEntity(TmdbTitle s) {
@@ -40,6 +40,7 @@ class TitleMapperTest {
         assertThat(t.getReleaseYear()).isEqualTo(2024);
         assertThat(t.getPosterPath()).isEqualTo("/p.jpg");
         assertThat(t.getPopularity()).isEqualByComparingTo("450.2");
+        assertThat(t.getVoteCount()).isEqualTo(250);
         assertThat(t.getVoteAverage()).isEqualByComparingTo("8.3");
         assertThat(t.getRuntimeMinutes()).isEqualTo(167);
         assertThat(t.getDirector()).isEqualTo("Denis Villeneuve");
@@ -56,7 +57,7 @@ class TitleMapperTest {
                 base.releaseYear(), base.overview(), base.posterPath(), base.popularity(),
                 base.voteAverage(), base.runtimeMinutes(), base.genres(), base.director(),
                 base.creators(), base.cast(), base.ageRating(), base.budget(), base.revenue(),
-                base.originalLanguage(), List.of(new CastPhoto(505710L, "/zendaya.jpg")));
+                base.originalLanguage(), base.voteCount(), List.of(new CastPhoto(505710L, "/zendaya.jpg")));
         Title title = newEntity(source);
 
         mapper.update(source, title);

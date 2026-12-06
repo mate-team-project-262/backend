@@ -2,14 +2,14 @@ package com.team262.moviematch.service.game;
 
 import com.team262.moviematch.dto.room.response.StartGameResponse;
 import com.team262.moviematch.model.Participant;
-import com.team262.moviematch.service.deck.DeckCandidateSelector;
-import com.team262.moviematch.service.deck.TitleStoreService;
-import com.team262.moviematch.source.DiscoverFilters;
-import com.team262.moviematch.source.TmdbTitle;
+import com.team262.moviematch.exception.ErrorCode;
+import com.team262.moviematch.exception.ex.ConflictException;
+import com.team262.moviematch.model.Title;
+import com.team262.moviematch.repository.TitleRepository;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 
 @Slf4j
@@ -17,20 +17,19 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class GameStartService {
 
-    static final int MIN_VOTE_COUNT = 100;
-
     private final GameStartTxService tx;
-    private final DeckCandidateSelector selector;
-    private final TitleStoreService titleStore;
+    private final TitleRepository titles;
 
     public StartGameResponse start(String code, Participant participant) {
         StartPlan plan = tx.claimStart(code, participant);
         try {
-            DiscoverFilters filters = new DiscoverFilters(
-                    plan.genreIds(), plan.maxDurationMinutes(), MIN_VOTE_COUNT);
-            List<TmdbTitle> cards = selector.select(
-                    plan.contentType(), filters, ThreadLocalRandom.current());
-            List<Long> titleIds = titleStore.storeAll(cards);
+            List<Long> titleIds = titles.findRandomDeckIds(plan.contentType(), Title.MIN_DECK_VOTE_COUNT,
+                    plan.maxDurationMinutes(), plan.genreIds().isEmpty(), plan.genreIds(),
+                    Limit.of(GameStartTxService.DECK_SIZE));
+            if (titleIds.size() < GameStartTxService.DECK_SIZE) {
+                throw new ConflictException(ErrorCode.NOT_ENOUGH_TITLES,
+                        "Fewer than 20 suitable titles match the filters");
+            }
             return tx.completeStart(plan, titleIds);
         } catch (RuntimeException e) {
             if (markFailedQuietly(plan)) {
