@@ -117,13 +117,19 @@ recovery job has yet to run.
 
 Send `POST /rooms/{code}/start` with the host's `X-Participant-Token` and an empty
 body. A successful request returns `200 OK` with the room code, `status: VOTING`
-and `deckSize: 20`.
+and `deckSize: 20`. Start uses the saved room preferences to select 20 unique
+local titles. Every participant receives the same saved order.
 
 Each accepted attempt has two minutes to reach deck completion. The room stays
 in `LOBBY` during preparation. The original request returns `409 START_FAILED`
 if its attempt expires and the connection is still open when processing resumes.
-The host may retry as soon as GET reports `FAILED`. An ordinary TMDB failure
-continues to return `502 TMDB_UNAVAILABLE` and the host may retry.
+The host may retry as soon as GET reports `FAILED`.
+
+If fewer than 20 local titles match, Start returns `409 NOT_ENOUGH_TITLES`.
+All participants stay in `LOBBY` and the backend saves no partial deck.
+Show only the host this message and the **Створити нову кімнату** button.
+
+> За цими фільтрами не вистачає карток для гри. Створи нову кімнату з ширшими фільтрами.
 
 ## Errors
 

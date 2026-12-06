@@ -68,7 +68,7 @@ final class TmdbTitleMapper {
                 movie ? positive(integer(node, "runtime")) : episodeRuntime(node), genres,
                 director.isEmpty() ? null : director, creators, cast, certification(node, movie),
                 positive(number(node, "budget")), positive(number(node, "revenue")),
-                text(node, "original_language"), castPhotos);
+                text(node, "original_language"), integer(node, "vote_count"), castPhotos);
     }
 
     private Integer episodeRuntime(JsonNode node) {
