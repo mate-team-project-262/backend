@@ -60,13 +60,18 @@ class LocalTitleCatalogIntegrationTest {
         Title legacy = saveMovie(9000001L, null);
         assertThat(count(ContentType.MOVIES, 18, 90)).isZero();
 
+        doThrow(new ExternalServiceException()).doCallRealMethod()
+                .when(source).getDetails(ContentType.MOVIES, 9000002L);
         importer.importNextPages();
-        assertThat(titles.count()).isEqualTo(40);
+        assertThat(titles.findByTmdbIdAndMediaType(9000002L, ContentType.MOVIES)).isEmpty();
+        assertThat(titles.findByTmdbIdAndMediaType(9000003L, ContentType.MOVIES)).isPresent();
+        assertThat(titles.count()).isEqualTo(39);
         for (int run = 0; run < 4; run++) {
             importer.importNextPages();
         }
         assertThat(titles.count()).isEqualTo(48);
-        verify(source, times(48)).getDetails(any(), anyLong());
+        verify(source, times(2)).getDetails(ContentType.MOVIES, 9000002L);
+        verify(source, times(49)).getDetails(any(), anyLong());
 
         Title backfilled = titles.findByTmdbIdAndMediaType(legacy.getTmdbId(), ContentType.MOVIES).orElseThrow();
         assertThat(backfilled.getId()).isEqualTo(legacy.getId());

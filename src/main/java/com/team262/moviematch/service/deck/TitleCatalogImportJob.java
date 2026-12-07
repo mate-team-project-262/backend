@@ -43,14 +43,16 @@ public class TitleCatalogImportJob {
         shortRun = !shortRun;
         for (ContentType type : ContentType.values()) {
             int page = pages.getOrDefault(type, 1);
+            DiscoverPage result;
             try {
-                DiscoverPage result = source.discover(type, filters, page);
-                pages.put(type, page < Math.min(result.totalPages(), MAX_DISCOVER_PAGE) ? page + 1 : 1);
-                importPage(type, result);
+                result = source.discover(type, filters, page);
             } catch (ExternalServiceException e) {
-                log.warn("Title catalog import failed for {} on page {} (max duration {}): {}",
+                log.warn("Title catalog discovery failed for {} on page {} (max duration {}): {}",
                         type, page, filters.maxDurationMinutes(), e.getMessage());
+                continue;
             }
+            pages.put(type, page < Math.min(result.totalPages(), MAX_DISCOVER_PAGE) ? page + 1 : 1);
+            importPage(type, result);
         }
     }
 
@@ -66,7 +68,13 @@ public class TitleCatalogImportJob {
             if (verifiedIds.contains(id)) {
                 continue;
             }
-            TmdbTitle title = source.getDetails(type, id);
+            TmdbTitle title;
+            try {
+                title = source.getDetails(type, id);
+            } catch (ExternalServiceException e) {
+                log.warn("Title catalog details failed for {} with TMDB ID {}: {}", type, id, e.getMessage());
+                continue;
+            }
             if (title.voteCount() != null && title.voteCount() >= Title.MIN_DECK_VOTE_COUNT
                     && StringUtils.hasText(title.title()) && StringUtils.hasText(title.posterPath())
                     && StringUtils.hasText(title.overview())) {
