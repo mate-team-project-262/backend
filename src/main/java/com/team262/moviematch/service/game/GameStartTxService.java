@@ -1,6 +1,5 @@
 package com.team262.moviematch.service.game;
 
-import com.team262.moviematch.config.deck.DeckProperties;
 import com.team262.moviematch.dto.room.response.StartGameResponse;
 import com.team262.moviematch.exception.ErrorCode;
 import com.team262.moviematch.exception.ex.ConflictException;
@@ -34,6 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class GameStartTxService {
     static final int MIN_PARTICIPANTS = 2;
+    static final int DECK_SIZE = 20;
     private static final Duration BUILD_TIMEOUT = Duration.ofMinutes(2);
 
     private final ParticipantAccessService accessService;
@@ -86,8 +86,8 @@ public class GameStartTxService {
         if (room.deckBuildStatusAt(now) == DeckBuildStatus.FAILED) {
             throw startTimedOut();
         }
-        if (titleIds.size() != DeckProperties.SIZE) {
-            throw new IllegalStateException("Deck must have " + DeckProperties.SIZE + " titles");
+        if (titleIds.size() != DECK_SIZE) {
+            throw new IllegalStateException("Deck must have " + DECK_SIZE + " titles");
         }
         List<RoomTitle> cards = IntStream.range(0, titleIds.size())
                 .mapToObj(position -> new RoomTitle(room,

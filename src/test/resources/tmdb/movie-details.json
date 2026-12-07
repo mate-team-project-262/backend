@@ -6,6 +6,7 @@
   "poster_path": "/movie.jpg",
   "popularity": 123.456,
   "vote_average": 8.25,
+  "vote_count": 315,
   "runtime": 123,
   "genres": [
     {

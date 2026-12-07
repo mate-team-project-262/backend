@@ -13,6 +13,7 @@ import com.team262.moviematch.repository.AnalyticsEventRepository;
 import com.team262.moviematch.repository.ParticipantRepository;
 import com.team262.moviematch.repository.RoomRepository;
 import com.team262.moviematch.repository.RoomTitleRepository;
+import com.team262.moviematch.service.deck.TitleCatalogImportJob;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,7 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 /** The whole flow on the stub title source: create, join, start, vote, finish. */
-@SpringBootTest(properties = {"title.source=stub",
+@SpringBootTest(properties = {"title.source=stub", "title.catalog-import-cron=-",
         "spring.liquibase.change-log=classpath:db/changelog/account-h2.yaml",
         "spring.jpa.hibernate.ddl-auto=none",
         "spring.datasource.url=jdbc:h2:mem:accounts;MODE=MySQL;DB_CLOSE_DELAY=-1",
@@ -46,6 +47,7 @@ class BackendAnalyticsEventsIntegrationTest {
     @Autowired ParticipantRepository participants;
     @Autowired RoomRepository rooms;
     @Autowired RoomTitleRepository roomTitles;
+    @Autowired TitleCatalogImportJob catalogImport;
 
     private record Game(String code, String hostToken, String guestToken, Long roomId, String gameSessionId,
                         Long hostParticipantId, Long guestParticipantId, List<Long> cardIds, List<Long> tmdbIds) {
@@ -54,6 +56,7 @@ class BackendAnalyticsEventsIntegrationTest {
     @BeforeEach
     void clean() {
         events.deleteAllInBatch();
+        catalogImport.importNextPages();
     }
 
     private String body(ResultActions actions) throws Exception {

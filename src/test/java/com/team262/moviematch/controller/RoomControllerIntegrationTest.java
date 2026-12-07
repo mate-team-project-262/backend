@@ -4,18 +4,20 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.team262.moviematch.MySqlTestConfiguration;
 import com.team262.moviematch.dto.room.request.CreateRoomRequest;
-import com.team262.moviematch.exception.ex.ExternalServiceException;
+import com.team262.moviematch.model.ContentType;
 import com.team262.moviematch.model.DeckBuildStatus;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
 import com.team262.moviematch.model.RoomStatus;
+import com.team262.moviematch.model.Title;
 import com.team262.moviematch.repository.ParticipantRepository;
 import com.team262.moviematch.repository.RoomRepository;
 import com.team262.moviematch.repository.RoomTitleRepository;
 import com.team262.moviematch.repository.VoteRepository;
 import com.team262.moviematch.service.ParticipantTokenService;
 import com.team262.moviematch.service.RoomService;
-import com.team262.moviematch.service.deck.DeckCandidateSelector;
+import com.team262.moviematch.repository.TitleRepository;
+import com.team262.moviematch.service.deck.TitleCatalogImportJob;
 import com.team262.moviematch.service.game.GameStartTxService;
 import com.team262.moviematch.service.game.StartPlan;
 import com.team262.moviematch.util.RoomCodeGenerator;
@@ -36,6 +38,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -47,6 +50,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -60,7 +66,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "tmdb.base-url=https://example.invalid", "tmdb.api-key=test-placeholder",
-        "room.max-participants=5", "title.source=stub", "room.deck-build-recovery-cron=-"
+        "room.max-participants=5", "title.source=stub", "room.deck-build-recovery-cron=-",
+        "title.catalog-import-cron=-"
 })
 @AutoConfigureMockMvc
 @Import(MySqlTestConfiguration.class)
@@ -74,7 +81,8 @@ class RoomControllerIntegrationTest {
     @Autowired private RoomTitleRepository roomTitles;
     @Autowired private GameStartTxService startTx;
     @MockitoBean private Clock clock;
-    @MockitoSpyBean private DeckCandidateSelector selector;
+    @MockitoSpyBean private TitleRepository titles;
+    @Autowired private TitleCatalogImportJob catalogImport;
     private final AtomicReference<Instant> time =
             new AtomicReference<>(Instant.parse("2026-12-05T12:00:00Z"));
     @MockitoBean private RoomCodeGenerator codeGenerator;
@@ -84,6 +92,11 @@ class RoomControllerIntegrationTest {
     void setUp() {
         // Database cascades remove participants and genres from previous committed requests.
         rooms.deleteAllInBatch();
+        if (titles.count() == 0) {
+            for (int run = 0; run < 3; run++) {
+                catalogImport.importNextPages();
+            }
+        }
         when(clock.instant()).thenAnswer(invocation -> time.get());
         when(codeGenerator.generateCode()).thenReturn("K7M2QX");
     }
@@ -463,10 +476,11 @@ class RoomControllerIntegrationTest {
     @Test
     void timeoutFromLateSuccessCommitsFailureBeforeReturningConflict() throws Exception {
         String host = prepareGame();
+        List<Long> titleIds = localMovieDeckIds();
         doAnswer(invocation -> {
             time.updateAndGet(now -> now.plusSeconds(120));
-            return invocation.callRealMethod();
-        }).when(selector).select(any(), any(), any());
+            return titleIds;
+        }).when(titles).findRandomDeckIds(any(), anyInt(), any(), anyBoolean(), any(), any());
 
         start(host).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("START_FAILED"))
@@ -477,18 +491,19 @@ class RoomControllerIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void lateTmdbResultCannotChangeRetry(boolean tmdbFails) throws Exception {
+    void lateCatalogReadCannotChangeRetry(boolean catalogReadFails) throws Exception {
         String host = prepareGame();
+        List<Long> titleIds = localMovieDeckIds();
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         doAnswer(invocation -> {
             entered.countDown();
             assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
-            if (tmdbFails) {
-                throw new ExternalServiceException();
+            if (catalogReadFails) {
+                throw new DataAccessResourceFailureException("catalog unavailable");
             }
-            return invocation.callRealMethod();
-        }).doCallRealMethod().when(selector).select(any(), any(), any());
+            return titleIds;
+        }).when(titles).findRandomDeckIds(any(), anyInt(), any(), anyBoolean(), any(), any());
 
         try (var requests = Executors.newSingleThreadExecutor()) {
             var original = requests.submit(() -> start(host));
@@ -515,14 +530,15 @@ class RoomControllerIntegrationTest {
     @Test
     void parallelStartsSaveOneDeck() throws Exception {
         String host = prepareGame();
+        List<Long> titleIds = localMovieDeckIds();
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         doAnswer(invocation -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             entered.countDown();
             assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
-            return invocation.callRealMethod();
-        }).when(selector).select(any(), any(), any());
+            return titleIds;
+        }).when(titles).findRandomDeckIds(any(), anyInt(), any(), anyBoolean(), any(), any());
 
         try (var requests = Executors.newSingleThreadExecutor()) {
             var first = requests.submit(() -> start(host));
@@ -536,20 +552,29 @@ class RoomControllerIntegrationTest {
             first.get(10, TimeUnit.SECONDS).andExpect(status().isOk());
         }
 
-        verify(selector).select(any(), any(), any());
+        verify(titles).findRandomDeckIds(any(), anyInt(), any(), anyBoolean(), any(), any());
         assertThat(currentRoom().getStatus()).isEqualTo(RoomStatus.VOTING);
         assertThat(roomTitles.countByRoomId(currentRoom().getId())).isEqualTo(20);
     }
 
     @Test
-    void tmdbFailureRetainsBadGatewayAndAllowsRetry() throws Exception {
-        String host = prepareGame();
-        doThrow(new ExternalServiceException()).doCallRealMethod().when(selector).select(any(), any(), any());
+    void tooFewLocalTitlesLeavesLobbyWithoutPartialDeck() throws Exception {
+        String host = token(create("""
+                {"displayName":"Host","preferences":{
+                    "contentType":"MOVIES","genreIds":[28],"maxDurationMinutes":120
+                }}
+                """));
+        join("Guest");
 
-        start(host).andExpect(status().isBadGateway()).andExpect(jsonPath("$.code").value("TMDB_UNAVAILABLE"));
-        assertThat(currentRoom().getDeckBuildStatus()).isEqualTo(DeckBuildStatus.FAILED);
+        start(host).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("NOT_ENOUGH_TITLES"));
         expectLobbyStatus(host, "FAILED");
-        start(host).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VOTING"));
+        assertThat(roomTitles.countByRoomId(currentRoom().getId())).isZero();
+    }
+
+    private List<Long> localMovieDeckIds() {
+        return titles.findAll().stream().filter(title -> title.getMediaType() == ContentType.MOVIES)
+                .map(Title::getId).limit(20).toList();
     }
 
     private String prepareGame() throws Exception {

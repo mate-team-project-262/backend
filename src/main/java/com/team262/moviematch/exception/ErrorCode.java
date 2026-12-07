@@ -43,6 +43,5 @@ public enum ErrorCode {
     TOO_MANY_REQUESTS,
 
     //ExternalServiceException
-    TMDB_UNAVAILABLE,
-    DECK_SELECTION_LIMIT
+    TMDB_UNAVAILABLE
 }
