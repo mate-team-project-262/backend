@@ -174,8 +174,8 @@ class RoomPersistenceTests {
 
         assertThat(loadedHost.getName()).isEqualTo("Alex");
         assertThat(loadedHost.isHost()).isTrue();
-        assertThat(loadedHost.getToken()).isNotBlank();
-        assertThat(loadedHost.getToken()).hasSize(36);
+        assertThat(loadedHost.getTokenHash()).isNotBlank();
+        assertThat(loadedHost.getTokenHash()).hasSize(64);
         assertThat(loadedHost.getTokenCreatedAt()).isNotNull();
 
         assertThat(Hibernate.isInitialized(loadedHost.getRoom())).isFalse();
@@ -247,7 +247,7 @@ class RoomPersistenceTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"room", "name", "token", "tokenCreatedAt"})
+    @ValueSource(strings = {"room", "name", "tokenHash", "tokenCreatedAt"})
     void mandatoryParticipantFieldsAreEnforcedByMysqlOnSaveAndFlush(
             String field
     ) {
@@ -257,7 +257,7 @@ class RoomPersistenceTests {
         switch (field) {
             case "room" -> participant.setRoom(null);
             case "name" -> participant.setName(null);
-            case "token" -> participant.setToken(null);
+            case "tokenHash" -> participant.setTokenHash(null);
             case "tokenCreatedAt" -> participant.setTokenCreatedAt(null);
             default -> throw new IllegalArgumentException(field);
         }
@@ -273,7 +273,7 @@ class RoomPersistenceTests {
             "rooms,id",
             "participants,id",
             "participants,is_host",
-            "participants,token",
+            "participants,token_hash",
             "participants,token_created_at",
             "room_genres,room_id",
             "room_genres,genre_id"
@@ -409,12 +409,12 @@ class RoomPersistenceTests {
 
         entityManager.createNativeQuery("""
                 insert into participants
-                    (room_id, name, token, token_created_at)
-                select id, 'Alex', :token, :tokenCreatedAt
+                    (room_id, name, token_hash, token_created_at)
+                select id, 'Alex', :tokenHash, :tokenCreatedAt
                 from rooms
                 where code = 'ABC234'
                 """)
-                .setParameter("token", UUID.randomUUID().toString())
+                .setParameter("tokenHash", randomTokenHash())
                 .setParameter("tokenCreatedAt", LocalDateTime.now())
                 .executeUpdate();
 
@@ -430,7 +430,7 @@ class RoomPersistenceTests {
                 .singleElement()
                 .satisfies(guest -> {
                     assertThat(guest.isHost()).isFalse();
-                    assertThat(guest.getToken()).isNotBlank();
+                    assertThat(guest.getTokenHash()).isNotBlank();
                     assertThat(guest.getTokenCreatedAt()).isNotNull();
                 });
     }
@@ -485,9 +485,13 @@ class RoomPersistenceTests {
                 room,
                 name,
                 host,
-                UUID.randomUUID().toString(),
+                randomTokenHash(),
                 LocalDateTime.now()
         );
+    }
+
+    private static String randomTokenHash() {
+        return (UUID.randomUUID().toString() + UUID.randomUUID()).replace("-", "");
     }
 
     private void flushAndClear() {

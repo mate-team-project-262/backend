@@ -10,7 +10,7 @@ import com.team262.moviematch.model.RoomTitle;
 import com.team262.moviematch.model.analytics.AnalyticsEvent;
 import com.team262.moviematch.model.analytics.EventSource;
 import com.team262.moviematch.repository.AnalyticsEventRepository;
-import com.team262.moviematch.repository.ParticipantRepository;
+import com.team262.moviematch.service.ParticipantTokenService;
 import com.team262.moviematch.repository.RoomRepository;
 import com.team262.moviematch.repository.RoomTitleRepository;
 import com.team262.moviematch.service.deck.TitleCatalogImportJob;
@@ -44,7 +44,7 @@ class BackendAnalyticsEventsIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired AnalyticsEventRepository events;
-    @Autowired ParticipantRepository participants;
+    @Autowired ParticipantTokenService participantTokens;
     @Autowired RoomRepository rooms;
     @Autowired RoomTitleRepository roomTitles;
     @Autowired TitleCatalogImportJob catalogImport;
@@ -94,9 +94,9 @@ class BackendAnalyticsEventsIntegrationTest {
             voteRaw(code, guestToken, cardIds.get(i), guestLikes.contains(i)).andExpect(status().isOk());
         }
 
-        Long hostId = participants.findByToken(hostToken).orElseThrow().getId();
-        Long guestId = participants.findByToken(guestToken).orElseThrow().getId();
-        Long roomId = participants.findByToken(hostToken).orElseThrow().getRoom().getId();
+        Long hostId = participantTokens.requireParticipant(hostToken).getId();
+        Long guestId = participantTokens.requireParticipant(guestToken).getId();
+        Long roomId = participantTokens.requireParticipant(hostToken).getRoom().getId();
         String gameSessionId = rooms.findByCodeIgnoreCase(code).orElseThrow().getGameSessionId();
         List<Long> tmdbIds = roomTitles.findAllByRoomIdOrderByPositionAsc(roomId).stream()
                 .map(RoomTitle::getTitle).map(title -> title.getTmdbId()).toList();

@@ -21,10 +21,15 @@ import com.team262.moviematch.service.deck.TitleCatalogImportJob;
 import com.team262.moviematch.service.game.GameStartTxService;
 import com.team262.moviematch.service.game.StartPlan;
 import com.team262.moviematch.util.RoomCodeGenerator;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -108,7 +113,7 @@ class RoomControllerIntegrationTest {
         doAnswer(invocation -> {
             Participant host = invocation.getArgument(0);
             assertThat(host.getId()).isNull();
-            assertThat(host.getToken()).isNull();
+            assertThat(host.getTokenHash()).isNull();
             assertThat(participants.count()).isZero();
             return invocation.callRealMethod();
         }).when(tokenService).issueToken(any());
@@ -123,8 +128,9 @@ class RoomControllerIntegrationTest {
         assertThat(response.at("/participant/id").asLong()).isPositive();
         assertThat(response.at("/participant/displayName").asText()).isEqualTo("Host");
         assertThat(response.at("/participant/host").asBoolean()).isTrue();
-        assertThat(response.at("/participant/token").asText()).isNotBlank();
-        Participant stored = participants.findByToken(token(response)).orElseThrow();
+        assertThat(UUID.fromString(token(response)).toString()).isEqualTo(token(response));
+        assertThat(response.findValues("tokenHash")).isEmpty();
+        Participant stored = participants.findByTokenHash(sha256(token(response))).orElseThrow();
         assertThat(stored.getId()).isEqualTo(response.at("/participant/id").asLong());
         assertThat(stored.getTokenCreatedAt()).isNotNull();
         assertThat(stored.getRoom().getCode()).isEqualTo("K7M2QX");
@@ -164,7 +170,7 @@ class RoomControllerIntegrationTest {
         assertThat(details.at("/preferences/genreIds")).containsExactlyInAnyOrder(
                 json.valueToTree(28), json.valueToTree(35));
         assertThat(details.findValues("token")).isEmpty();
-        assertThat(body).doesNotContain(token(created), guestToken, "tokenCreatedAt");
+        assertThat(body).doesNotContain(token(created), guestToken, "tokenCreatedAt", "tokenHash");
     }
 
     @Test
@@ -211,7 +217,7 @@ class RoomControllerIntegrationTest {
     @Test
     void rejectsExpiredToken() throws Exception {
         JsonNode response = create("{\"displayName\":\"Host\"}");
-        Participant host = participants.findByToken(token(response)).orElseThrow();
+        Participant host = participants.findByTokenHash(sha256(token(response))).orElseThrow();
         host.setTokenCreatedAt(LocalDateTime.now().minusHours(25));
         participants.save(host);
         mvc.perform(get("/rooms/K7M2QX").header("X-Participant-Token", token(response)))
@@ -295,7 +301,7 @@ class RoomControllerIntegrationTest {
                 .andExpect(status().isOk());
         mvc.perform(post("/rooms/K7M2QX/leave").header("X-Participant-Token", guest))
                 .andExpect(status().isNoContent()).andExpect(content().string(""));
-        assertThat(participants.findByToken(guest)).isEmpty();
+        assertThat(participants.findByTokenHash(sha256(guest))).isEmpty();
         mvc.perform(post("/rooms/K7M2QX/leave").header("X-Participant-Token", guest))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
         mvc.perform(get("/rooms/K7M2QX").header("X-Participant-Token", guest))
@@ -333,7 +339,7 @@ class RoomControllerIntegrationTest {
         mvc.perform(post("/rooms/K7M2QX/leave").header("X-Participant-Token", host))
                 .andExpect(status().isNoContent());
         assertThat(rooms.findByCodeIgnoreCase("K7M2QX")).isEmpty();
-        assertThat(participants.findByToken(host)).isEmpty();
+        assertThat(participants.findByTokenHash(sha256(host))).isEmpty();
         mvc.perform(post("/rooms/K7M2QX/leave").header("X-Participant-Token", host))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
     }
@@ -356,7 +362,7 @@ class RoomControllerIntegrationTest {
     void leavingRemovesVotesAndFinishesVoting() throws Exception {
         String host = token(create("{\"displayName\":\"Host\"}"));
         String guest = join("Guest");
-        Participant leaving = participants.findByToken(guest).orElseThrow();
+        Participant leaving = participants.findByTokenHash(sha256(guest)).orElseThrow();
         mvc.perform(post("/rooms/K7M2QX/start").header("X-Participant-Token", host))
                 .andExpect(status().isOk());
         String deck = mvc.perform(get("/rooms/K7M2QX/deck").header("X-Participant-Token", host))
@@ -422,16 +428,16 @@ class RoomControllerIntegrationTest {
             assertThat(room.getStatus()).isEqualTo(startStatus == 200 ? RoomStatus.VOTING : RoomStatus.LOBBY);
             var remaining = participants.findAllByRoomIdOrderByIdAsc(room.getId());
             assertThat(remaining).hasSize(joinStatus == 201 ? 3 : 2);
-            assertThat(remaining.stream().filter(Participant::isHost).map(Participant::getToken))
-                    .containsExactly(next);
-            assertThat(participants.findByToken(host)).isEmpty();
+            assertThat(remaining.stream().filter(Participant::isHost).map(Participant::getId))
+                    .containsExactly(tokenService.requireParticipant(next).getId());
+            assertThat(participants.findByTokenHash(sha256(host))).isEmpty();
         }
     }
 
     @Test
     void persistedClaimExpiresInGetAndCanBeRetriedBeforeRecoveryRuns() throws Exception {
         String host = prepareGame();
-        StartPlan abandoned = startTx.claimStart("K7M2QX", participants.findByToken(host).orElseThrow());
+        StartPlan abandoned = startTx.claimStart("K7M2QX", participants.findByTokenHash(sha256(host)).orElseThrow());
 
         assertThat(currentRoom().getDeckBuildExpiresAt()).isEqualTo(abandoned.expiresAt());
         assertThat(currentRoom().getDeckBuildToken()).isEqualTo(abandoned.token());
@@ -454,7 +460,7 @@ class RoomControllerIntegrationTest {
     @ValueSource(booleans = {true, false})
     void recoveryFailsExpiredAndIncompleteClaims(boolean missingToken) throws Exception {
         String host = prepareGame();
-        StartPlan abandoned = startTx.claimStart("K7M2QX", participants.findByToken(host).orElseThrow());
+        StartPlan abandoned = startTx.claimStart("K7M2QX", participants.findByTokenHash(sha256(host)).orElseThrow());
         startTx.recoverExpiredBuilds();
         assertThat(currentRoom().getDeckBuildStatus()).isEqualTo(DeckBuildStatus.BUILDING);
 
@@ -513,7 +519,7 @@ class RoomControllerIntegrationTest {
                 String originalToken = currentRoom().getDeckBuildToken();
                 assertThat(originalToken).isNotBlank();
                 time.updateAndGet(now -> now.plusSeconds(120));
-                retry = startTx.claimStart("K7M2QX", participants.findByToken(host).orElseThrow());
+                retry = startTx.claimStart("K7M2QX", participants.findByTokenHash(sha256(host)).orElseThrow());
                 assertThat(retry.token()).isNotEqualTo(originalToken);
             } finally {
                 release.countDown();
@@ -601,7 +607,23 @@ class RoomControllerIntegrationTest {
         String response = mvc.perform(post("/rooms/K7M2QX/join").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"displayName\":\"%s\"}".formatted(name)))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        return json.readTree(response).at("/currentParticipant/token").asText();
+        JsonNode joined = json.readTree(response);
+        String rawToken = joined.at("/currentParticipant/token").asText();
+        assertThat(UUID.fromString(rawToken).toString()).isEqualTo(rawToken);
+        assertThat(joined.findValues("tokenHash")).isEmpty();
+        assertThat(participants.findByTokenHash(sha256(rawToken)))
+                .map(Participant::getId)
+                .contains(joined.at("/currentParticipant/id").asLong());
+        return rawToken;
+    }
+
+    private static String sha256(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new AssertionError(exception);
+        }
     }
 
     private void vote(String token, long cardId) throws Exception {
