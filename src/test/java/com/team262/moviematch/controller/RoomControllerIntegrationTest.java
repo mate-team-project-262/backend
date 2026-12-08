@@ -317,6 +317,8 @@ class RoomControllerIntegrationTest {
         String next = join("Next");
         join("Later");
 
+        mvc.perform(post("/rooms/K7M2QX/start").header("X-Participant-Token", next))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("NOT_HOST"));
         mvc.perform(post("/rooms/K7M2QX/leave").header("X-Participant-Token", host))
                 .andExpect(status().isNoContent());
         mvc.perform(get("/rooms/K7M2QX").header("X-Participant-Token", next))

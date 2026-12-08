@@ -4,7 +4,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityScheme;
-import com.team262.moviematch.security.CurrentParticipantArgumentResolver;
+import com.team262.moviematch.security.ParticipantTokenFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -43,7 +43,7 @@ public class OpenApiConfig {
                         .addSecuritySchemes(PARTICIPANT_TOKEN,
                                 new SecurityScheme().type(SecurityScheme.Type.APIKEY)
                                         .in(SecurityScheme.In.HEADER)
-                                        .name(CurrentParticipantArgumentResolver.HEADER)
+                                        .name(ParticipantTokenFilter.HEADER)
                                         .description("Personal guest participant token. Paste the UUID without Bearer."))
                         .addSecuritySchemes(ACCOUNT_SESSION,
                                 new SecurityScheme().type(SecurityScheme.Type.APIKEY)
