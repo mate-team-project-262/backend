@@ -48,7 +48,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -131,7 +130,7 @@ class RoomServiceTest {
             Participant host = invocation.getArgument(0);
 
             assertThat(host.getId()).isNull();
-            assertThat(host.getToken()).isNull();
+            assertThat(host.getTokenHash()).isNull();
             assertThat(host.isHost()).isTrue();
             assertThat(host.getRoom().getCode()).isEqualTo("K7M2QX");
 
@@ -348,32 +347,16 @@ class RoomServiceTest {
         when(participants.countByRoom(room)).thenReturn(1L);
         when(participants.existsByRoomAndNameIgnoreCase(room, "Guest"))
                 .thenReturn(false);
-        when(tokens.generateToken()).thenReturn("new-token");
-
-        when(participantMapper.toParticipant(
-                eq(request),
-                eq(room),
-                eq("new-token"),
-                any(LocalDateTime.class)
-        )).thenReturn(guest);
-
-        when(participants.save(guest)).thenReturn(guest);
-        when(participantMapper.toJoinRoomResponse(room, guest))
+        when(participantMapper.toParticipant(request, room)).thenReturn(guest);
+        when(tokens.issueToken(guest)).thenReturn("new-token");
+        when(participantMapper.toJoinRoomResponse(room, guest, "new-token"))
                 .thenReturn(expectedResponse);
 
         JoinRoomResponse response = service.joinRoom("K7M2QX", request);
 
         assertThat(response).isSameAs(expectedResponse);
-
-        verify(tokens).generateToken();
-        verify(participantMapper).toParticipant(
-                eq(request),
-                eq(room),
-                eq("new-token"),
-                any(LocalDateTime.class)
-        );
-        verify(participants).save(guest);
-        verify(participantMapper).toJoinRoomResponse(room, guest);
+        verify(tokens).issueToken(guest);
+        verify(participantMapper).toJoinRoomResponse(room, guest, "new-token");
     }
 
     @Test

@@ -10,7 +10,7 @@ import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.analytics.AnalyticsEvent;
 import com.team262.moviematch.model.analytics.EventSource;
 import com.team262.moviematch.repository.AnalyticsEventRepository;
-import com.team262.moviematch.repository.ParticipantRepository;
+import com.team262.moviematch.service.ParticipantTokenService;
 import com.team262.moviematch.repository.UserRepository;
 import java.time.Instant;
 import java.util.List;
@@ -42,7 +42,7 @@ class AnalyticsEventIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired AnalyticsEventRepository events;
     @Autowired UserRepository users;
-    @Autowired ParticipantRepository participants;
+    @Autowired ParticipantTokenService participantTokens;
 
     @BeforeEach
     void clean() {
@@ -228,7 +228,7 @@ class AnalyticsEventIntegrationTest {
                         .content(ev("start_session_clicked", otherSession, "")))
                 .andExpect(status().isAccepted());
 
-        Participant stored = participants.findByToken(token).orElseThrow();
+        Participant stored = participantTokens.requireParticipant(token);
         AnalyticsEvent withToken = storedFor(session).getFirst();
         assertThat(withToken.getParticipantId()).isEqualTo(stored.getId());
         assertThat(withToken.getRoomId()).isEqualTo(stored.getRoom().getId());

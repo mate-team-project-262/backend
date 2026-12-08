@@ -23,7 +23,6 @@ import com.team262.moviematch.service.RoomService;
 import com.team262.moviematch.service.game.GameResultService;
 import com.team262.moviematch.util.RoomCodeGenerator;
 import java.time.Clock;
-import java.time.LocalDateTime;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -153,26 +152,9 @@ public class RoomServiceImpl implements RoomService {
         validateRoom(room);
         validateDisplayName(room, request.displayName());
 
-        String token = generateUniqueToken();
-
-        Participant newParticipant = participantMapper.toParticipant(
-                request, room, token, LocalDateTime.now());
-
-        Participant savedParticipant = participantRepository.save(newParticipant);
-        return participantMapper.toJoinRoomResponse(
-                room,
-                savedParticipant);
-    }
-
-    private String generateUniqueToken() {
-        for (int attempt = 0; attempt < CODE_GENERATION_ATTEMPTS; attempt++) {
-            String token = tokenService.generateToken();
-            if (participantRepository.findByToken(token).isEmpty()) {
-                return token;
-            }
-        }
-        throw new IllegalStateException("Could not generate a unique participant token after "
-                + CODE_GENERATION_ATTEMPTS + " attempts");
+        Participant participant = participantMapper.toParticipant(request, room);
+        String token = tokenService.issueToken(participant);
+        return participantMapper.toJoinRoomResponse(room, participant, token);
     }
 
     private void validateDisplayName(Room room, String displayName) {

@@ -10,8 +10,7 @@ import com.team262.moviematch.service.account.ParticipantLinkService;
 import com.team262.moviematch.dto.history.HistoryDtos;
 import com.team262.moviematch.dto.history.ProfileResponse;
 import com.team262.moviematch.exception.ex.NotFoundException;
-import java.time.LocalDateTime;
-import java.util.UUID;
+import com.team262.moviematch.service.ParticipantTokenService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -27,7 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class HistoryIntegrationTest {
     @Autowired UserRepository users;
     @Autowired RoomRepository rooms;
-    @Autowired ParticipantRepository participants;
+    @Autowired ParticipantTokenService tokens;
     @Autowired TitleRepository titles;
     @Autowired RoomTitleRepository cards;
     @Autowired VoteRepository votes;
@@ -54,11 +53,10 @@ class HistoryIntegrationTest {
         TestRound round = transaction.execute(status -> {
             Room room = rooms.save(new Room("HIS123"));
             room.setStatus(RoomStatus.VOTING);
-            Participant member = new Participant(room, "Anna", true, UUID.randomUUID().toString(),
-                    LocalDateTime.now());
-            participants.save(member);
-            Participant guest = participants.save(new Participant(room, "Guest", false,
-                    UUID.randomUUID().toString(), LocalDateTime.now()));
+            Participant member = new Participant(room, "Anna", true, null, null);
+            String token = tokens.issueToken(member);
+            Participant guest = new Participant(room, "Guest", false, null, null);
+            tokens.issueToken(guest);
             for (int position = 0; position < 20; position++) {
                 Title title = new Title(1000L + position, ContentType.MOVIES, "Film " + position);
                 title.getGenres().add(new StoredGenre(28, "Action"));
@@ -79,7 +77,7 @@ class HistoryIntegrationTest {
             }
             results.finishIfReady(room);
             results.finishIfReady(room);
-            return new TestRound(room.getId(), member.getId(), member.getToken());
+            return new TestRound(room.getId(), member.getId(), token);
         });
         assertThat(archives.count()).isEqualTo(1);
         assertThat(history.history(user.getId(), 0, 10).items()).isEmpty();
