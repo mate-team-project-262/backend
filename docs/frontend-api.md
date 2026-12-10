@@ -10,9 +10,9 @@ This guide describes implemented behavior rather than earlier Miro examples.
 2. The frontend builds an invitation URL `/join/{code}` on its own domain.
 3. A guest enters a display name and sends `POST /rooms/{code}/join`.
    Save the guest's own token from **`currentParticipant.token`**.
-4. Each user calls `GET /rooms/{code}` with their token in **`X-Participant-Token`**.
-   Display the returned preferences and participants. Poll every 3 seconds, for example;
-   WebSocket updates are not available.
+4. Each user opens the [lobby stream](#lobby-event-stream) and calls `GET /rooms/{code}`
+   on `ready`. Use the same **`X-Participant-Token`** for both requests. Display the
+   preferences, participants and status from the GET response.
 
 Lobby access before creating or joining a room is not supported. Do not send
 `CurrentParticipant` in the request body: the server resolves it from the header.
@@ -178,6 +178,43 @@ Do not automatically retry POST after a timeout or network error: the operation
 may have succeeded while its response was lost. A repeated join creates another
 participant or conflicts on the name; idempotency keys are not supported.
 
+## Lobby event stream
+
+Open `GET /rooms/{code}/events` with `fetch`, the existing `X-Participant-Token`
+header, and `Accept: text/event-stream`. Read the response body as an SSE stream.
+Send the token only in the header. A successful response is `200 text/event-stream`.
+
+| SSE frame | Data | Frontend action |
+| --- | --- | --- |
+| `ready` | `{}` | Fetch `GET /rooms/{code}` for the initial state on every connection. |
+| `room.changed` | `{}` | Refresh the same GET after a room change. |
+| `:heartbeat` | | Ignore the comment. It keeps the connection active roughly every 15 seconds. |
+
+The backend sends `room.changed` after a participant joins or leaves (including
+host reassignment), Start enters `BUILDING`, preparation or timeout recovery
+records `FAILED`, the room enters `VOTING`, or the room is deleted. Changes
+are sent after commit. On deletion, connected subscribers receive a final
+`room.changed` before the server closes the stream.
+
+GET is the source of truth. Events may be coalesced or repeated, and missed
+events are not replayed. On a network error or EOF, poll GET every 3 seconds
+while retrying the stream with backoff. After `ready` and a successful GET, stop
+polling while the stream is healthy. When GET shows `VOTING`, close the stream
+with `AbortController` and switch to the existing progress flow.
+
+Before streaming, the endpoint returns the same JSON access errors as lobby
+GET. Authentication is checked first. Missing, invalid, expired and revoked
+tokens return `401 INVALID_TOKEN`. With a valid token, a missing room returns
+`404 ROOM_NOT_FOUND` and an existing room the participant does not belong to
+returns `403 WRONG_ROOM`. Stop polling and reconnecting on these access errors.
+When the last participant leaves and the room is deleted, their token is
+revoked, so the GET triggered by the final event returns `401 INVALID_TOKEN`.
+After an ordinary leave or token expiry, the affected participant's streams close.
+
+For DevOps, verify that the public `/api/rooms/{code}/events` route disables proxy
+buffering, forwards `X-Participant-Token`, and has a proxy read timeout above the
+15-second heartbeat interval. Subscriptions are held in memory on one backend instance.
+
 ## Leaving and reconnecting
 
 Send `POST /rooms/{code}/leave` with `X-Participant-Token` and no body.
@@ -186,10 +223,10 @@ votes. Clear the token after success. When the host leaves, the participant with
 the smallest ID becomes host. If the host was alone, the room is deleted.
 An active vote continues for the remaining participants.
 
-After a network disconnect, call `GET /rooms/{code}` with the existing token
-within 24 hours of issue. Use the participants list to refresh the host role.
-During voting, `GET /rooms/{code}/progress` returns `allFinished` based on the
-participants who are still in the room.
+To reconnect during the lobby, follow the [lobby event stream](#lobby-event-stream)
+flow with the existing token within 24 hours of issue. During voting,
+`GET /rooms/{code}/progress` returns `allFinished` based on the participants
+who are still in the room.
 
 Import [the S3-1 Postman collection](postman/S3-1-leave-room.postman_collection.json),
 set `baseUrl` to your backend and run the requests in order with `TITLE_SOURCE=stub`.

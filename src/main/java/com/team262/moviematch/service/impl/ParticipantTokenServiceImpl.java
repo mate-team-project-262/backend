@@ -8,7 +8,10 @@ import com.team262.moviematch.service.ParticipantTokenService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
@@ -24,6 +27,7 @@ public class ParticipantTokenServiceImpl implements ParticipantTokenService {
     private static final int TOKEN_GENERATION_ATTEMPTS = 5;
 
     private final ParticipantRepository participantRepository;
+    private final Clock clock;
 
     @Override
     @Transactional
@@ -33,7 +37,7 @@ public class ParticipantTokenServiceImpl implements ParticipantTokenService {
             String tokenHash = hash(token);
             if (!participantRepository.existsByTokenHash(tokenHash)) {
                 participant.setTokenHash(tokenHash);
-                participant.setTokenCreatedAt(LocalDateTime.now());
+                participant.setTokenCreatedAt(LocalDateTime.ofInstant(clock.instant(), ZoneId.systemDefault()));
                 participantRepository.save(participant);
                 return token;
             }
@@ -50,12 +54,17 @@ public class ParticipantTokenServiceImpl implements ParticipantTokenService {
                 .orElseThrow(() -> new UnauthorizedException(ErrorCode.INVALID_TOKEN,
                         "Invalid participant token"));
 
-        if (participant.getTokenCreatedAt() != null &&
-                participant.getTokenCreatedAt().plusHours(TOKEN_VALIDITY_HOURS)
-                        .isBefore(LocalDateTime.now())) {
+        if (!clock.instant().isBefore(expiresAt(participant))) {
             throw new UnauthorizedException(ErrorCode.INVALID_TOKEN, "Participant token has expired");
         }
         return participant;
+    }
+
+    @Override
+    public Instant expiresAt(Participant participant) {
+        // Existing token_created_at values are stored in the application's local time.
+        return participant.getTokenCreatedAt().plusHours(TOKEN_VALIDITY_HOURS)
+                .atZone(ZoneId.systemDefault()).toInstant();
     }
 
     private static String hash(String token) {

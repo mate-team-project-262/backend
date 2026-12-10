@@ -27,6 +27,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
@@ -218,7 +219,7 @@ class RoomControllerIntegrationTest {
     void rejectsExpiredToken() throws Exception {
         JsonNode response = create("{\"displayName\":\"Host\"}");
         Participant host = participants.findByTokenHash(sha256(token(response))).orElseThrow();
-        host.setTokenCreatedAt(LocalDateTime.now().minusHours(25));
+        host.setTokenCreatedAt(LocalDateTime.ofInstant(time.get(), ZoneId.systemDefault()).minusHours(25));
         participants.save(host);
         mvc.perform(get("/rooms/K7M2QX").header("X-Participant-Token", token(response)))
                 .andExpect(status().isUnauthorized())

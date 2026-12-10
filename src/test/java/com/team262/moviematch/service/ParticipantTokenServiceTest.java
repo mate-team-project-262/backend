@@ -11,6 +11,7 @@ import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
 import com.team262.moviematch.repository.ParticipantRepository;
 import com.team262.moviematch.service.impl.ParticipantTokenServiceImpl;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -27,7 +28,7 @@ class ParticipantTokenServiceTest {
 
     @Test
     void issuesRawUuidAndStoresOnlyItsHash() {
-        var service = new ParticipantTokenServiceImpl(participants);
+        var service = new ParticipantTokenServiceImpl(participants, Clock.systemUTC());
         var participant = new Participant(new Room("ABC234"), "Guest", false, null, null);
 
         String token = service.issueToken(participant);
@@ -42,7 +43,7 @@ class ParticipantTokenServiceTest {
 
     @Test
     void findsExpectedSha256ForLegacyUuidCaseAndTrailingSpace() {
-        var service = new ParticipantTokenServiceImpl(participants);
+        var service = new ParticipantTokenServiceImpl(participants, Clock.systemUTC());
         var participant = new Participant(new Room("ABC234"), "Guest", false,
                 KNOWN_HASH, LocalDateTime.now());
         when(participants.findByTokenHash(KNOWN_HASH)).thenReturn(Optional.of(participant));
@@ -53,7 +54,7 @@ class ParticipantTokenServiceTest {
 
     @Test
     void rejectsExpiredAndMissingMatchesWithTheExistingErrorCode() {
-        var service = new ParticipantTokenServiceImpl(participants);
+        var service = new ParticipantTokenServiceImpl(participants, Clock.systemUTC());
         var expired = new Participant(new Room("ABC234"), "Guest", false,
                 KNOWN_HASH, LocalDateTime.now().minusHours(25));
         when(participants.findByTokenHash(KNOWN_HASH))
