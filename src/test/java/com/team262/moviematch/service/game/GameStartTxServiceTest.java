@@ -16,6 +16,7 @@ import com.team262.moviematch.repository.RoomRepository;
 import com.team262.moviematch.repository.RoomTitleRepository;
 import com.team262.moviematch.repository.TitleRepository;
 import com.team262.moviematch.service.ParticipantAccessService;
+import com.team262.moviematch.service.lobby.RoomLobbyChange;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.springframework.context.ApplicationEventPublisher;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -38,6 +40,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -55,6 +58,8 @@ class GameStartTxServiceTest {
     TitleRepository titleRepository;
     @Mock
     Clock clock;
+    @Mock
+    ApplicationEventPublisher events;
     @InjectMocks
     GameStartTxService service;
 
@@ -171,6 +176,7 @@ class GameStartTxServiceTest {
         assertThat(plan.contentType()).isEqualTo(ContentType.TV_SERIES);
         assertThat(plan.genreIds()).containsExactly(18);
         assertThat(plan.maxDurationMinutes()).isEqualTo(60);
+        verify(events).publishEvent(new RoomLobbyChange(1L));
     }
 
     @Test
@@ -236,6 +242,7 @@ class GameStartTxServiceTest {
         assertThat(service.markBuildFailed(plan)).isTrue();
         assertThat(room.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.FAILED);
         assertThat(room.getDeckBuildToken()).isNull();
+        verify(events).publishEvent(new RoomLobbyChange(1L));
         assertThat(room.getStatus()).isEqualTo(RoomStatus.LOBBY);
     }
 
@@ -254,5 +261,6 @@ class GameStartTxServiceTest {
         assertThat(room.getStatus()).isEqualTo(RoomStatus.LOBBY);
         assertThat(room.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.BUILDING);
         assertThat(room.getDeckBuildToken()).isEqualTo("attempt-b");
+        verifyNoInteractions(events);
     }
 }

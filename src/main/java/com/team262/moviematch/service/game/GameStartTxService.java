@@ -15,6 +15,7 @@ import com.team262.moviematch.repository.RoomRepository;
 import com.team262.moviematch.repository.RoomTitleRepository;
 import com.team262.moviematch.repository.TitleRepository;
 import com.team262.moviematch.service.ParticipantAccessService;
+import com.team262.moviematch.service.lobby.RoomLobbyChange;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,6 +25,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -42,6 +44,7 @@ public class GameStartTxService {
     private final RoomTitleRepository roomTitleRepository;
     private final TitleRepository titleRepository;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
 
     @Transactional
     public StartPlan claimStart(String code, Participant participant) {
@@ -66,6 +69,7 @@ public class GameStartTxService {
         String token = UUID.randomUUID().toString();
         Instant expiresAt = now.plus(BUILD_TIMEOUT).truncatedTo(ChronoUnit.MICROS);
         room.beginDeckBuild(token, expiresAt);
+        events.publishEvent(new RoomLobbyChange(room.getId()));
         return new StartPlan(room.getId(), token, expiresAt, room.getContentType(),
                 genreIds, room.getMaxDurationMinutes());
     }
@@ -99,6 +103,7 @@ public class GameStartTxService {
         room.finishDeckBuild(DeckBuildStatus.READY);
         room.setStartedAt(now);
         room.setGameSessionId(UUID.randomUUID().toString());     // analytics: one id per started game
+        events.publishEvent(new RoomLobbyChange(room.getId()));
         return new StartGameResponse(room.getCode(), room.getStatus(), cards.size());
     }
 
@@ -110,14 +115,21 @@ public class GameStartTxService {
             return plan.isExpiredAt(now);
         }
         boolean expired = room.deckBuildStatusAt(now) == DeckBuildStatus.FAILED;
-        room.finishDeckBuild(DeckBuildStatus.FAILED);
+        failBuild(room);
         return expired || plan.isExpiredAt(now);
     }
 
     @Scheduled(cron = "${room.deck-build-recovery-cron:*/15 * * * * *}")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void recoverExpiredBuilds() {
-        roomRepository.expireDeckBuilds(clock.instant());
+        for (Room room : roomRepository.findLockedExpiredDeckBuilds(clock.instant())) {
+            failBuild(room);
+        }
+    }
+
+    private void failBuild(Room room) {
+        room.finishDeckBuild(DeckBuildStatus.FAILED);
+        events.publishEvent(new RoomLobbyChange(room.getId()));
     }
 
     private boolean isCurrentBuild(Room room, StartPlan plan) {
