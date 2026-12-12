@@ -28,7 +28,8 @@ public class OpenApiConfig {
                                 3. Send this token in the X-Participant-Token header for GET /rooms/{code}.
                                 In Swagger, click Authorize and paste the raw token without the Bearer prefix.
                                 Tokens are valid for 24 hours after issuance.
-                                4. Refresh the lobby with GET, for example every 3 seconds.
+                                4. Open GET /rooms/{code}/events with the same token. Refresh the lobby on ready
+                                and room.changed. Poll GET every 3 seconds while reconnecting.
 
                                 Public lobby access before creating or joining a room is not supported.
                                 Room IDs and other participants' tokens are never returned. Room codes are case-insensitive.

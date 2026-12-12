@@ -21,6 +21,7 @@ import com.team262.moviematch.security.CurrentParticipantArgumentResolver;
 import com.team262.moviematch.service.RoomParticipantAvatarService;
 import com.team262.moviematch.service.ParticipantTokenService;
 import com.team262.moviematch.service.RoomService;
+import com.team262.moviematch.service.lobby.LobbyStreams;
 import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -55,6 +56,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RoomControllerTest {
     @MockitoBean private RoomService rooms;
     @MockitoBean private RoomParticipantAvatarService avatars;
+    @MockitoBean private LobbyStreams lobbyStreams;
     @MockitoBean private ParticipantTokenService tokens;
     @MockitoBean private UrlBasedCorsConfigurationSource corsConfigurationSource;
     @Autowired private MockMvc mvc;

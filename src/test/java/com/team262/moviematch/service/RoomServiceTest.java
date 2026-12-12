@@ -29,6 +29,7 @@ import java.util.Optional;
 import java.util.Set;
 import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
@@ -82,6 +83,9 @@ class RoomServiceTest {
     @Mock
     private PlatformTransactionManager transactions;
 
+    @Mock
+    private ApplicationEventPublisher events;
+
     private RoomService service;
 
     @BeforeEach
@@ -97,6 +101,7 @@ class RoomServiceTest {
                 participantMapper,
                 transactions,
                 Clock.systemUTC(),
+                events,
                 5
         );
     }

@@ -3,6 +3,7 @@ package com.team262.moviematch.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.team262.moviematch.security.ParticipantTokenFilter;
 import com.team262.moviematch.service.ParticipantTokenService;
+import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -27,6 +28,10 @@ public class SecurityConfig {
             ParticipantTokenService tokens, ObjectMapper mapper) throws Exception {
         PathPatternRequestMatcher.Builder paths = PathPatternRequestMatcher.withDefaults();
         RequestMatcher rooms = paths.matcher("/rooms/**");
+        // MVC redispatches the authenticated stream when it completes.
+        RequestMatcher eventStream = paths.matcher(HttpMethod.GET, "/rooms/{code}/events");
+        RequestMatcher eventStreamDispatch = request -> request.getDispatcherType() == DispatcherType.ASYNC
+                && eventStream.matches(request);
         RequestMatcher create = paths.matcher(HttpMethod.POST, "/rooms");
         RequestMatcher join = paths.matcher(HttpMethod.POST, "/rooms/{code}/join");
         RequestMatcher protectedRooms = request -> rooms.matches(request)
@@ -39,6 +44,7 @@ public class SecurityConfig {
                 .securityContext(context -> context.requireExplicitSave(true))
                 .addFilterBefore(new ParticipantTokenFilter(protectedRooms, tokens, mapper), AuthorizationFilter.class)
                 .authorizeHttpRequests(auth -> auth
+                        .requestMatchers(eventStreamDispatch).permitAll()
                         .requestMatchers(protectedRooms).authenticated()
                         .requestMatchers(
                                 "/actuator/health",

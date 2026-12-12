@@ -21,10 +21,12 @@ import com.team262.moviematch.service.ParticipantAccessService;
 import com.team262.moviematch.service.ParticipantTokenService;
 import com.team262.moviematch.service.RoomService;
 import com.team262.moviematch.service.game.GameResultService;
+import com.team262.moviematch.service.lobby.RoomLobbyChange;
 import com.team262.moviematch.util.RoomCodeGenerator;
 import java.time.Clock;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -49,14 +51,17 @@ public class RoomServiceImpl implements RoomService {
     private final TransactionTemplate creationTransaction;
     private final int maxParticipants;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
 
     public RoomServiceImpl(RoomRepository roomRepository,
                            ParticipantRepository participantRepository,
                            ParticipantTokenService tokenService, ParticipantAccessService accessService,
                            GameResultService gameResults,
                            RoomCodeGenerator codeGenerator,
-                           RoomMapper mapper, ParticipantMapper participantMapper, PlatformTransactionManager transactionManager,
-                           Clock clock, @Value("${room.max-participants:5}") int maxParticipants) {
+                           RoomMapper mapper, ParticipantMapper participantMapper,
+                           PlatformTransactionManager transactionManager, Clock clock,
+                           ApplicationEventPublisher events,
+                           @Value("${room.max-participants:5}") int maxParticipants) {
         this.roomRepository = roomRepository;
         this.participantRepository = participantRepository;
         this.tokenService = tokenService;
@@ -67,6 +72,7 @@ public class RoomServiceImpl implements RoomService {
         this.participantMapper = participantMapper;
         this.maxParticipants = maxParticipants;
         this.clock = clock;
+        this.events = events;
         this.creationTransaction = new TransactionTemplate(transactionManager);
         // A failed unique insert invalidates the transaction; retry the entire operation.
         this.creationTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -130,6 +136,7 @@ public class RoomServiceImpl implements RoomService {
                     room.getId(), leaving.getId()).orElse(null);
             if (nextHost == null) {
                 roomRepository.delete(room);
+                events.publishEvent(new RoomLobbyChange(room.getId(), leaving.getId(), true));
                 return;
             }
             nextHost.setHost(true);
@@ -139,6 +146,7 @@ public class RoomServiceImpl implements RoomService {
             participantRepository.flush();
             gameResults.finishIfReady(room);
         }
+        events.publishEvent(new RoomLobbyChange(room.getId(), leaving.getId(), false));
     }
 
     @Override
@@ -154,6 +162,7 @@ public class RoomServiceImpl implements RoomService {
 
         Participant participant = participantMapper.toParticipant(request, room);
         String token = tokenService.issueToken(participant);
+        events.publishEvent(new RoomLobbyChange(room.getId()));
         return participantMapper.toJoinRoomResponse(room, participant, token);
     }
 
