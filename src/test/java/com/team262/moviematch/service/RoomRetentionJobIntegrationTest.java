@@ -62,12 +62,12 @@ class RoomRetentionJobIntegrationTest {
         Instant now = Instant.parse("2026-12-12T12:00:00Z");
         when(clock.instant()).thenReturn(now);
         Instant cutoff = now.minus(Duration.ofDays(2));
-        Room boundary = saveRoom("EDGE01", cutoff);
-        Room fresh = saveRoom("FRESH1", now);
+        Room boundary = saveRoom("EDGE23", cutoff);
+        Room fresh = saveRoom("FRESH2", now);
         User user = users.save(new User("retention@example.com", "hash", "Anna"));
         record Game(Vote vote, String token) {}
         Game game = transactions.execute(status -> {
-            Room room = saveRoom("OLD001", cutoff.minusSeconds(1));
+            Room room = saveRoom("AGED23", cutoff.minusSeconds(1));
             room.getGenreIds().add(28);
             room.setStatus(RoomStatus.VOTING);
             Participant member = new Participant(room, "Anna", true, null, null);
