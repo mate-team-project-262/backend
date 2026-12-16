@@ -11,6 +11,12 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface RoomRepository extends JpaRepository<Room, Long> {
+    @Query(value = """
+            select id from rooms where created_at < :cutoff
+            order by created_at, id limit :batchSize for update
+            """, nativeQuery = true)
+    List<Long> lockExpiredIds(@Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
+
     Optional<Room> findByCodeIgnoreCase(String code);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
