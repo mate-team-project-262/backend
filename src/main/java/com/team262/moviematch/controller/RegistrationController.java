@@ -3,18 +3,19 @@ import com.team262.moviematch.config.OpenApiConfig;
 import com.team262.moviematch.dto.account.RegisterRequest;
 import com.team262.moviematch.dto.account.UserResponse;
 import com.team262.moviematch.dto.error.ErrorResponse;
-import com.team262.moviematch.service.account.RegistrationService;
-import com.team262.moviematch.service.account.AccountSessionService;
 import com.team262.moviematch.model.User;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-import jakarta.validation.Valid;
+import com.team262.moviematch.service.account.AccountAvatarService;
+import com.team262.moviematch.service.account.AccountSessionService;
+import com.team262.moviematch.service.account.RegistrationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @Tag(name = "Accounts", description = "Account registration and CSRF bootstrap")
 public class RegistrationController {
+    private final AccountAvatarService avatars;
     private final RegistrationService registration;
     private final AccountSessionService sessions;
     @GetMapping("/auth/csrf")
@@ -51,7 +53,7 @@ public class RegistrationController {
                                  HttpServletResponse servletResponse) {
         User user = registration.register(request);
         sessions.signIn(request.displayName(), request.password(), servletRequest, servletResponse);
-        return UserResponse.from(user);
+        return UserResponse.from(user, avatars.url(user));
     }
     public record CsrfResponse(String headerName, String token) {}
 }

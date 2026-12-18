@@ -35,6 +35,7 @@ class AccountDeletionServiceTest {
     @Mock ParticipantRepository participants;
     @Mock PasswordEncoder passwordEncoder;
     @Mock PasswordResetService resets;
+    @Mock AccountAvatarService avatars;
 
     @Test
     void deletesAccountAndDetachesActiveParticipants() {
@@ -42,15 +43,16 @@ class AccountDeletionServiceTest {
         Participant participant = new Participant(new Room("DEL123"), "Egor", true,
                 "participant-token", LocalDateTime.now());
         participant.setUser(user);
-        when(users.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(users.findLockedById(USER_ID)).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("password123", "stored-hash")).thenReturn(true);
         when(participants.findAllByUserId(USER_ID)).thenReturn(List.of(participant));
-        AccountDeletionService service = new AccountDeletionService(users, participants, passwordEncoder, resets);
+        AccountDeletionService service = new AccountDeletionService(users, participants, passwordEncoder, resets, avatars);
 
         service.deleteAccount(USER_ID, new DeleteAccountRequest("password123"));
 
         assertThat(participant.getUser()).isNull();
         verify(participants).flush();
+        verify(avatars).delete(user);
         verify(users).delete(user);
         verify(users).flush();
     }
@@ -58,9 +60,9 @@ class AccountDeletionServiceTest {
     @Test
     void wrongPasswordDoesNotDetachOrDeleteAnything() {
         User user = user();
-        when(users.findById(USER_ID)).thenReturn(Optional.of(user));
+        when(users.findLockedById(USER_ID)).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("wrongPassword1", "stored-hash")).thenReturn(false);
-        AccountDeletionService service = new AccountDeletionService(users, participants, passwordEncoder, resets);
+        AccountDeletionService service = new AccountDeletionService(users, participants, passwordEncoder, resets, avatars);
 
         assertThatThrownBy(() -> service.deleteAccount(
                 USER_ID, new DeleteAccountRequest("wrongPassword1")))
@@ -75,8 +77,8 @@ class AccountDeletionServiceTest {
 
     @Test
     void missingAccountRequiresSignInAgain() {
-        when(users.findById(USER_ID)).thenReturn(Optional.empty());
-        AccountDeletionService service = new AccountDeletionService(users, participants, passwordEncoder, resets);
+        when(users.findLockedById(USER_ID)).thenReturn(Optional.empty());
+        AccountDeletionService service = new AccountDeletionService(users, participants, passwordEncoder, resets, avatars);
 
         assertThatThrownBy(() -> service.deleteAccount(
                 USER_ID, new DeleteAccountRequest("password123")))

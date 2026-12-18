@@ -3,13 +3,12 @@ package com.team262.moviematch.controller;
 import com.team262.moviematch.config.OpenApiConfig;
 import com.team262.moviematch.dto.account.UserResponse;
 import com.team262.moviematch.model.User;
-import com.team262.moviematch.model.UserAvatar;
 import com.team262.moviematch.service.account.AccountAvatarService;
 import com.team262.moviematch.service.account.AccountService;
-import java.time.Duration;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import java.net.URI;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -38,7 +37,7 @@ public class AccountAvatarController {
     public UserResponse upload(@RequestPart(value = "file", required = false) MultipartFile file,
                                Authentication authentication) {
         User user = accounts.current(authentication);
-        return UserResponse.from(avatars.upload(user, file));
+        return avatars.upload(user, file);
     }
 
     @DeleteMapping
@@ -50,13 +49,12 @@ public class AccountAvatarController {
         return ResponseEntity.noContent().build();
     }
 
-    @GetMapping(value = "/image", produces = {MediaType.IMAGE_JPEG_VALUE, MediaType.IMAGE_PNG_VALUE, "image/webp"})
+    @GetMapping("/image")
     @Operation(summary = "Get current account avatar",
             security = @SecurityRequirement(name = OpenApiConfig.ACCOUNT_SESSION))
-    public ResponseEntity<byte[]> image(Authentication authentication) {
-        UserAvatar avatar = avatars.get(accounts.current(authentication));
-        return ResponseEntity.ok().cacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePrivate())
-                .contentType(MediaType.parseMediaType(avatar.getContentType()))
-                .body(avatar.getImageBytes());
+    public ResponseEntity<Void> image(Authentication authentication) {
+        String url = avatars.get(accounts.current(authentication));
+        return ResponseEntity.status(302).cacheControl(CacheControl.noStore())
+                .location(URI.create(url)).build();
     }
 }

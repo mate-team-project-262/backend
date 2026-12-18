@@ -20,6 +20,7 @@ import com.team262.moviematch.repository.ParticipantVoteCount;
 import com.team262.moviematch.repository.RoomTitleRepository;
 import com.team262.moviematch.repository.VoteRepository;
 import com.team262.moviematch.service.ParticipantAccessService;
+import com.team262.moviematch.service.RoomParticipantAvatarService;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -41,6 +42,7 @@ class GameProgressServiceTest {
     @Mock ParticipantRepository participantRepository;
     @Mock RoomTitleRepository roomTitleRepository;
     @Mock VoteRepository voteRepository;
+    @Mock RoomParticipantAvatarService avatars;
     @InjectMocks GameProgressService service;
 
     private Room room(RoomStatus status) {

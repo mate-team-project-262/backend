@@ -18,11 +18,15 @@ import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 import org.mapstruct.ReportingPolicy;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.ERROR,
         imports = {List.class, Set.class})
-public interface RoomMapper {
-    default Room toRoom(String code, CreateRoomRequest request) {
+public abstract class RoomMapper {
+    @Autowired
+    protected RoomParticipantAvatarService avatars;
+
+    public Room toRoom(String code, CreateRoomRequest request) {
         Room room = new Room(code);
         if (request.preferences() != null) {
             applyPreferences(request.preferences(), room);
@@ -34,27 +38,27 @@ public interface RoomMapper {
     @Mapping(target = "contentType", source = "contentType")
     @Mapping(target = "genreIds", source = "genreIds")
     @Mapping(target = "maxDurationMinutes", source = "maxDurationMinutes")
-    void applyPreferences(PreferencesRequest preferences, @MappingTarget Room room);
+    public abstract void applyPreferences(PreferencesRequest preferences, @MappingTarget Room room);
 
-    default ParticipantDto toParticipant(Participant participant) {
+    public ParticipantDto toParticipant(Participant participant) {
         return new ParticipantDto(participant.getId(), participant.getName(), participant.isHost(),
-                RoomParticipantAvatarService.url(participant));
+                participant.getUser() == null ? null : avatars.url(participant));
     }
 
     @Mapping(target = "displayName", source = "participant.name")
     @Mapping(target = "token", source = "token")
-    ParticipantWithTokenDto toParticipantWithToken(Participant participant, String token);
+    public abstract ParticipantWithTokenDto toParticipantWithToken(Participant participant, String token);
 
     @Mapping(target = "genreIds", expression = "java(Set.copyOf(room.getGenreIds()))")
-    PreferencesResponse toPreferences(Room room);
+    public abstract PreferencesResponse toPreferences(Room room);
 
-    List<ParticipantDto> toParticipants(List<Participant> participants);
+    public abstract List<ParticipantDto> toParticipants(List<Participant> participants);
 
     @Mapping(target = "code", source = "room.code")
     @Mapping(target = "status", source = "room.status")
     @Mapping(target = "preferences", source = "room")
     @Mapping(target = "participant", expression = "java(toParticipantWithToken(host, token))")
-    CreateRoomResponse toCreateResponse(Room room, Participant host, String token);
+    public abstract CreateRoomResponse toCreateResponse(Room room, Participant host, String token);
 
     @Mapping(target = "code", source = "room.code")
     @Mapping(target = "status", source = "room.status")
@@ -63,6 +67,6 @@ public interface RoomMapper {
     @Mapping(target = "maxParticipants", source = "maxParticipants")
     @Mapping(target = "participants", expression = "java(List.copyOf(toParticipants(participants)))")
     @Mapping(target = "deckBuildStatus", source = "deckBuildStatus")
-    RoomDetailsResponse toDetailsResponse(Room room, List<Participant> participants, int maxParticipants,
+    public abstract RoomDetailsResponse toDetailsResponse(Room room, List<Participant> participants, int maxParticipants,
                                          DeckBuildStatus deckBuildStatus);
 }

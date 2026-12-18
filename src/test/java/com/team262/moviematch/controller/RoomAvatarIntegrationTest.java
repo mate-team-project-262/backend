@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.team262.moviematch.AvatarS3TestSupport;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
 import com.team262.moviematch.model.RoomStatus;
@@ -12,8 +13,8 @@ import com.team262.moviematch.model.User;
 import com.team262.moviematch.repository.ParticipantRepository;
 import com.team262.moviematch.repository.RoomRepository;
 import com.team262.moviematch.repository.UserRepository;
-import com.team262.moviematch.service.account.AccountAvatarService;
 import com.team262.moviematch.service.ParticipantTokenService;
+import com.team262.moviematch.service.account.AccountAvatarService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -28,7 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
         "spring.jpa.hibernate.ddl-auto=none",
         "spring.liquibase.change-log=classpath:db/changelog/account-h2.yaml"})
 @AutoConfigureMockMvc
-class RoomAvatarIntegrationTest {
+class RoomAvatarIntegrationTest extends AvatarS3TestSupport {
     @Autowired MockMvc mvc;
     @Autowired RoomRepository rooms;
     @Autowired ParticipantRepository participants;
@@ -56,16 +57,18 @@ class RoomAvatarIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.participants[0].avatarUrl").isEmpty())
                 .andExpect(jsonPath("$.participants[1].avatarUrl").value(
-                        org.hamcrest.Matchers.startsWith(imagePath + "?v=")));
+                        org.hamcrest.Matchers.startsWith("https://test-avatars.s3.amazonaws.com/avatars/")));
         room.setStatus(RoomStatus.VOTING);
         rooms.saveAndFlush(room);
         mvc.perform(get("/rooms/AVT123/progress").header("X-Participant-Token", viewerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.participants[1].avatarUrl").value(
-                        org.hamcrest.Matchers.startsWith(imagePath + "?v=")));
+                        org.hamcrest.Matchers.startsWith("https://test-avatars.s3.amazonaws.com/avatars/")));
         mvc.perform(get(imagePath).header("X-Participant-Token", viewerToken))
-                .andExpect(status().isOk())
-                .andExpect(header().string("Cache-Control", "max-age=3600, private"));
+                .andExpect(status().isFound())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(header().string("Location", org.hamcrest.Matchers.startsWith(
+                        "https://test-avatars.s3.amazonaws.com/avatars/")));
         mvc.perform(get(imagePath).header("X-Participant-Token", outsiderToken))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/rooms/AVT123/participants/" + outsider.getId() + "/avatar")

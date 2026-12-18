@@ -1,9 +1,10 @@
 package com.team262.moviematch.service.history;
 
 import com.team262.moviematch.dto.account.UserResponse;
-import com.team262.moviematch.dto.history.ProfileResponse;
 import com.team262.moviematch.dto.history.ProfileResponse.GenreStat;
+import com.team262.moviematch.dto.history.ProfileResponse;
 import com.team262.moviematch.model.User;
+import com.team262.moviematch.service.account.AccountAvatarService;
 import com.team262.moviematch.service.history.ProfileStatsCalculator.ActorRow;
 import com.team262.moviematch.service.history.ProfileStatsCalculator.GenreRow;
 import com.team262.moviematch.service.history.ProfileStatsCalculator.YearRow;
@@ -17,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class ProfileService {
+    private final AccountAvatarService avatars;
 
     /** One row per reaction of the user, joined to the archived card. All statistics start from this. */
     private static final String REACTIONS = """
@@ -80,7 +82,7 @@ public class ProfileService {
 
         List<GenreStat> genreMix = stats.genreMix(genreRows);
         var decadeMix = stats.decadeMix(yearRows);
-        return new ProfileResponse(UserResponse.from(user), sessions, counts[0], counts[1],
+        return new ProfileResponse(UserResponse.from(user, avatars.url(user)), sessions, counts[0], counts[1],
                 genreMix, genreMix.isEmpty() ? null : genreMix.getFirst(),
                 stats.leastLikedGenre(genreRows),
                 decadeMix, decadeMix.isEmpty() ? null : decadeMix.getFirst(),

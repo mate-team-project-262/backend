@@ -1,5 +1,6 @@
 package com.team262.moviematch.service.account;
 
+import com.team262.moviematch.dto.account.UserResponse;
 import com.team262.moviematch.dto.error.FieldErrorResponse;
 import com.team262.moviematch.exception.ex.RequestValidationException;
 import com.team262.moviematch.model.User;
@@ -8,23 +9,29 @@ import com.team262.moviematch.repository.UserAvatarRepository;
 import com.team262.moviematch.repository.UserRepository;
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.http.HttpStatus;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class AccountAvatarService {
     private static final long MAX_BYTES = 2L * 1024 * 1024;
     private static final byte[] PNG = {(byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
     private final UserAvatarRepository avatars;
     private final UserRepository users;
+    private final AvatarS3Storage storage;
 
     @Transactional
-    public User upload(User account, MultipartFile file) {
+    public UserResponse upload(User account, MultipartFile file) {
         if (file == null || file.isEmpty() || file.getSize() > MAX_BYTES) {
             throw invalidFile("Choose an image up to 2 MB");
         }
@@ -38,30 +45,73 @@ public class AccountAvatarService {
         if (contentType == null || !contentType.equals(file.getContentType())) {
             throw invalidFile("Use a JPG, PNG or WebP image");
         }
-        User user = users.findById(account.getId()).orElseThrow();
+        User user = users.findLockedById(account.getId()).orElseThrow();
         UserAvatar avatar = avatars.findById(user.getId()).orElse(null);
+        String oldKey = avatar == null ? null : avatar.getObjectKey();
+        String newKey = "avatars/" + user.getId() + "/" + UUID.randomUUID();
+        // Register before PUT: even a failed/timed-out request may have reached S3.
+        cleanupAfterTransaction(oldKey, newKey);
+        storage.upload(newKey, contentType, bytes);
         if (avatar == null) {
-            avatars.save(new UserAvatar(user.getId(), contentType, bytes));
+            avatars.save(new UserAvatar(user.getId(), contentType, newKey));
         } else {
-            avatar.replace(contentType, bytes);
+            avatar.replace(contentType, newKey);
         }
         long now = System.currentTimeMillis();
         user.changeAvatarVersion(user.getAvatarVersion() == null ? now
                 : Math.max(now, user.getAvatarVersion() + 1));
-        return user;
+        return UserResponse.from(user, storage.url(newKey));
     }
 
     @Transactional
     public void delete(User user) {
-        User managed = users.findById(user.getId()).orElseThrow();
-        avatars.deleteById(managed.getId());
+        User managed = users.findLockedById(user.getId()).orElseThrow();
+        avatars.findById(managed.getId()).ifPresent(avatar -> {
+            cleanupAfterTransaction(avatar.getObjectKey(), null);
+            avatars.delete(avatar);
+        });
         managed.changeAvatarVersion(null);
     }
 
     @Transactional(readOnly = true)
-    public UserAvatar get(User user) {
-        return avatars.findById(user.getId()).orElseThrow(() ->
-                new ResponseStatusException(HttpStatus.NOT_FOUND, "Avatar not found"));
+    public String get(User user) {
+        return requiredUrl(user, () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Avatar not found"));
+    }
+
+    @Transactional(readOnly = true)
+    public String requiredUrl(User user, java.util.function.Supplier<? extends RuntimeException> notFound) {
+        if (user == null || user.getAvatarVersion() == null) {
+            throw notFound.get();
+        }
+        return storage.url(avatars.findById(user.getId()).orElseThrow(notFound).getObjectKey());
+    }
+
+    @Transactional(readOnly = true)
+    public String url(User user) {
+        if (user == null || user.getAvatarVersion() == null) {
+            return null;
+        }
+        return avatars.findById(user.getId()).map(avatar -> {
+            try {
+                return storage.url(avatar.getObjectKey());
+            } catch (ResponseStatusException exception) {
+                log.warn("Could not sign avatar URL for user {}", user.getId());
+                return null;
+            }
+        }).orElse(null);
+    }
+
+    private void cleanupAfterTransaction(String oldKey, String newKey) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_COMMITTED && oldKey != null) {
+                    storage.delete(oldKey);
+                } else if (status == STATUS_ROLLED_BACK && newKey != null) {
+                    storage.delete(newKey);
+                }
+            }
+        });
     }
 
     private static RequestValidationException invalidFile(String message) {
