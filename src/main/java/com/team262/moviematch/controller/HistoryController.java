@@ -2,12 +2,8 @@ package com.team262.moviematch.controller;
 import com.team262.moviematch.config.OpenApiConfig;
 import com.team262.moviematch.dto.error.ErrorResponse;
 import com.team262.moviematch.dto.history.HistoryDtos.*;
-import com.team262.moviematch.model.UserAvatar;
 import com.team262.moviematch.service.account.AccountService;
 import com.team262.moviematch.service.history.HistoryService;
-import java.time.Duration;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -15,9 +11,11 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import java.net.URI;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -63,13 +61,12 @@ public class HistoryController {
     @GetMapping("/me/history/{sessionId}/participants/{participantId}/avatar")
     @Operation(summary = "Get a participant's current avatar from an accessible finished session",
             security = @SecurityRequirement(name = OpenApiConfig.ACCOUNT_SESSION))
-    public ResponseEntity<byte[]> participantAvatar(Authentication authentication,
+    public ResponseEntity<Void> participantAvatar(Authentication authentication,
             @PathVariable Long sessionId, @PathVariable Long participantId) {
-        UserAvatar avatar = history.participantAvatar(
+        String url = history.participantAvatar(
                 accounts.current(authentication).getId(), sessionId, participantId);
-        return ResponseEntity.ok().cacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePrivate())
-                .contentType(MediaType.parseMediaType(avatar.getContentType()))
-                .body(avatar.getImageBytes());
+        return ResponseEntity.status(302).cacheControl(CacheControl.noStore())
+                .location(URI.create(url)).build();
     }
 }
 

@@ -28,12 +28,11 @@ Proposed implementation contract. Sign in uses the unique display name shown in 
   and invalidates the current account session.
 - PUT /me/avatar: multipart/form-data with field `file` (JPG, PNG or WebP, at most
   2 MiB); 200 with the updated GET /me response. Requires account session and CSRF.
-- GET /me/avatar/image: serves the current account's image with the stored media
-  type; requires the account session. Successful image responses allow private
-  browser caching for one hour (`Cache-Control: max-age=3600, private`).
-  `avatarUrl` is the relative URL
-  `/me/avatar/image?v=...`, or null before upload and after deletion. The frontend
-  resolves it against the API base URL. The version changes on each upload.
+- `avatarUrl` is an absolute presigned HTTPS S3 GET URL, or null when there is no
+  avatar. Assign it directly to `<img src>` without an API prefix, cookies or
+  backend authorization headers. Each upload uses a new object key.
+- GET /me/avatar/image: compatibility endpoint; requires the account session and
+  returns 302 with `Location` pointing to S3 and `Cache-Control: no-store`.
 - DELETE /me/avatar: 204, removes the image. Requires account session and CSRF.
   Invalid images return 400 VALIDATION_ERROR with fieldErrors.file. The backend
   accepts multipart requests up to 3 MiB and applies a 2 MiB image limit; set
@@ -54,13 +53,11 @@ The participant may be linked during the game or on the results screen while its
 24-hour participant token is valid. Leaving first revokes that token and skips saving personal history.
 
 GET /rooms/{code} and GET /rooms/{code}/progress include `participants[].avatarUrl`.
-It is null until the participant is linked to an account with an avatar. The
-relative URL `/rooms/{code}/participants/{participantId}/avatar?v=...` serves the
-current image only when `X-Participant-Token` belongs to a member of that room.
-The target participant must also belong to the room. Use `fetch` with this header
-and display the returned Blob via an object URL; a plain `img` request cannot
-send the participant header. Successful images allow private browser caching
-for one hour. Revoke object URLs when replacing them or unmounting the image.
+It is null until the participant is linked to an account with an avatar. Both
+return an absolute presigned S3 URL for the current avatar. The JSON requests
+still require `X-Participant-Token`; the image request itself needs no header.
+The legacy GET /rooms/{code}/participants/{participantId}/avatar endpoint keeps
+its room membership checks and returns 302 to S3 (no-store).
 
 Errors use {code, message, fieldErrors}. Duplicate email: 409 EMAIL_TAKEN.
 Wrong name/password: 401 INVALID_CREDENTIALS with the same message.
@@ -70,12 +67,10 @@ Credentials are checked by Spring Security's DaoAuthenticationProvider.
 GET /me/history summaries include winnerTitles with likesCount, previewTitles
 (the first three cards), totalCards and title genres. GET /me/history/{sessionId}
 returns all cards with their genres and reactions. Each participant has an
-`avatarUrl`, or null for guests and accounts without an avatar. The URL points to
-`GET /me/history/{sessionId}/participants/{participantId}/avatar?v=...` and
-shows the participant's current avatar. That image endpoint requires a signed-in
-viewer who belongs to the archived session; other accounts receive 404. Successful
-images allow private browser caching for one hour. A previously loaded image may
-remain visible in that browser until its cache entry expires after sign-out.
+`avatarUrl`, or null for guests and accounts without an avatar. It is the current
+avatar's presigned S3 URL, not a historical snapshot. The legacy
+GET /me/history/{sessionId}/participants/{participantId}/avatar endpoint keeps
+its session ownership checks (404 for outsiders) and returns 302 to S3 (no-store).
 GET /me/movie-identity includes `favoriteActors[].profileUrl`: a full TMDB w185
 image URL or null when the actor has no photo or the stored title predates photo
 metadata. New TMDB title details save actor IDs and photo paths without extra API calls.
@@ -96,3 +91,65 @@ from access logs. Ordinary password change, email update, and account deletion
 cancel outstanding reset links.
 
 Social login and recommendations are separate follow-up features.
+
+## Avatar URL lifetime and refresh
+
+Private S3 + presigned GET is the current development decision; CloudFront is
+not integrated. The default URL lifetime is one hour (`AVATAR_URL_TTL=1h`), still
+to be agreed with the frontend. Temporary AWS credentials can expire sooner
+than the requested URL TTL. URLs are generated when API responses are read and
+are never stored in MySQL. They are bearer links: anyone holding a still-valid
+link can load the image, even after signing out. Do not log or persist them in
+analytics. S3 objects allow private browser caching for one hour; already cached
+images may remain visible after deletion or sign-out.
+
+When an image fails to load, re-fetch its containing JSON using the normal
+backend authentication, replace `src` with the returned `avatarUrl`, and retry
+once. Use GET /me or /me/movie-identity for the account/profile,
+GET /rooms/{code} or /rooms/{code}/progress for a room, and
+GET /me/history/{sessionId} for history. Null means show the placeholder.
+Do not continuously retry `onerror`, because network failures or deletion can
+also cause it. Re-fetch on returning to a long-lived screen; do not assume the
+link always lasts the full configured hour.
+
+## Avatar storage configuration and deployment
+
+- `AVATAR_S3_BUCKET`: private, general-purpose S3 bucket. No real default; empty
+  allows application startup but avatar storage operations require configuration.
+- `AVATAR_S3_REGION`: bucket region (development default `us-east-1`; set the real
+  value before deployment).
+- `AVATAR_URL_TTL`: Spring duration, default `1h`; allowed range 1 second–7 days.
+- Credentials use the AWS SDK v2 default provider chain, including IAM roles,
+  local AWS profiles, or `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and optional
+  `AWS_SESSION_TOKEN`. No credentials are stored in application configuration.
+  In Docker, explicitly supply credentials or use the deployment's role; host
+  AWS profiles are not automatically available inside containers.
+
+Grant the runtime role s3:PutObject, s3:GetObject and s3:DeleteObject on
+`arn:aws:s3:::<bucket>/avatars/*`; keep public access blocked. Set bucket lifecycle
+rules for noncurrent versions if versioning is enabled: ordinary DeleteObject
+creates a delete marker and does not purge old versions. SSE-KMS, if chosen by
+infrastructure, also requires the appropriate KMS permissions.
+
+Changeset 019 removes image bytes and adds the object key; previous changesets
+are preserved. Deploy against the agreed clean database. There is no legacy byte
+migration and no application command that drops the database.
+
+Upload succeeds before the key is saved. Replacements, avatar deletion and
+account deletion share the user's pessimistic lock. The old object is deleted
+only after commit; a rolled-back upload triggers best-effort deletion of the new
+key. Delete failures are logged with the key and error class, without signed
+URLs or credentials. Process termination or failed cleanup can leave orphan
+objects; this scope intentionally has no durable retry job or outbox.
+
+Before release, verify real bucket/region, IAM role permissions, upload and
+Content-Type, direct browser rendering, replacement/deletion, expiry and refresh
+with temporary credentials. A plain cross-origin img does not require S3 CORS;
+canvas or JS fetch use needs a separately agreed CORS policy. Frontend CSP must
+allow the bucket's HTTPS host in img-src.
+
+If URL signing fails while reading account, profile, room, progress or history
+JSON, the response still succeeds with `avatarUrl: null`. Direct image endpoints
+return a storage error (502). Upload and replacement sign the new key inside
+the database transaction. If signing fails, the request returns 502, the old
+avatar remains intact and rollback attempts to delete the newly uploaded object.

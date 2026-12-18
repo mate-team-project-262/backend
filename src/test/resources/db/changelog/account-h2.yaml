@@ -42,3 +42,5 @@ databaseChangeLog:
       file: db/changelog/017-title-vote-count.yaml
   - include:
       file: db/changelog/018-participant-token-hash.yaml
+  - include:
+      file: db/changelog/019-s3-avatars.sql

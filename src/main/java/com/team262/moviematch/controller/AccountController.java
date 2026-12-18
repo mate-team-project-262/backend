@@ -3,6 +3,8 @@ import com.team262.moviematch.config.OpenApiConfig;
 import com.team262.moviematch.config.openapi.AccountApiExamples;
 import com.team262.moviematch.dto.account.*;
 import com.team262.moviematch.dto.error.ErrorResponse;
+import com.team262.moviematch.model.User;
+import com.team262.moviematch.service.account.AccountAvatarService;
 import com.team262.moviematch.service.account.AccountProfileService;
 import com.team262.moviematch.service.account.AccountService;
 import com.team262.moviematch.service.account.AccountSessionService;
@@ -25,6 +27,7 @@ import org.springframework.web.bind.annotation.*;
 @RequiredArgsConstructor
 @Tag(name = "Accounts", description = "Account login, logout and current account")
 public class AccountController {
+    private final AccountAvatarService avatars;
     private final AccountService accounts;
     private final AccountSessionService sessions;
     private final AccountProfileService profileUpdates;
@@ -44,7 +47,7 @@ public class AccountController {
                               HttpServletRequest request, HttpServletResponse response) {
         Authentication authentication = sessions.signIn(
                 input.displayName(), input.password(), request, response);
-        return UserResponse.from(accounts.current(authentication));
+        return response(accounts.current(authentication));
     }
     @PostMapping("/auth/logout")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -66,7 +69,7 @@ public class AccountController {
     @ApiResponse(responseCode = "401", description = "AUTHENTICATION_REQUIRED",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public UserResponse me(Authentication authentication) {
-        return UserResponse.from(accounts.current(authentication));
+        return response(accounts.current(authentication));
     }
 
     @PatchMapping("/me")
@@ -117,6 +120,9 @@ public class AccountController {
                             @ExampleObject(name = "Name only", value = AccountApiExamples.UPDATE_NAME_ONLY_REQUEST)}))
             @Valid @RequestBody UpdateAccountRequest request, Authentication authentication) {
         Long userId = accounts.current(authentication).getId();
-        return UserResponse.from(profileUpdates.update(userId, request));
+        return response(profileUpdates.update(userId, request));
+    }
+    private UserResponse response(User user) {
+        return UserResponse.from(user, avatars.url(user));
     }
 }

@@ -1,20 +1,19 @@
 package com.team262.moviematch.controller;
 
+import com.team262.moviematch.config.OpenApiConfig;
+import com.team262.moviematch.config.openapi.FrameworkErrorResponse;
+import com.team262.moviematch.config.openapi.RoomApiExamples;
+import com.team262.moviematch.dto.error.ErrorResponse;
 import com.team262.moviematch.dto.room.request.CreateRoomRequest;
 import com.team262.moviematch.dto.room.request.JoinRoomRequest;
 import com.team262.moviematch.dto.room.response.CreateRoomResponse;
 import com.team262.moviematch.dto.room.response.JoinRoomResponse;
 import com.team262.moviematch.dto.room.response.RoomDetailsResponse;
 import com.team262.moviematch.model.Participant;
-import com.team262.moviematch.model.UserAvatar;
 import com.team262.moviematch.security.CurrentParticipant;
 import com.team262.moviematch.service.RoomParticipantAvatarService;
 import com.team262.moviematch.service.RoomService;
 import com.team262.moviematch.service.lobby.LobbyStreams;
-import com.team262.moviematch.config.OpenApiConfig;
-import com.team262.moviematch.config.openapi.FrameworkErrorResponse;
-import com.team262.moviematch.config.openapi.RoomApiExamples;
-import com.team262.moviematch.dto.error.ErrorResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -27,12 +26,11 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.io.IOException;
 import java.net.URI;
-import java.time.Duration;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -80,14 +78,13 @@ public class RoomController {
     @Operation(summary = "Get a room participant's avatar",
             description = "Requires X-Participant-Token for a participant in this room. "
                     + "The target participant must also belong to this room and have a linked account with an avatar. "
-                    + "Use fetch with the token header to load the image; an img element cannot send that header.",
+                    + "Returns a 302 redirect to S3. Use avatarUrl from the room response directly in img src.",
             security = @SecurityRequirement(name = OpenApiConfig.PARTICIPANT_TOKEN))
-    public ResponseEntity<byte[]> participantAvatar(@PathVariable String code,
+    public ResponseEntity<Void> participantAvatar(@PathVariable String code,
             @PathVariable Long participantId, @CurrentParticipant Participant viewer) {
-        UserAvatar avatar = avatars.get(code, viewer, participantId);
-        return ResponseEntity.ok().cacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePrivate())
-                .contentType(MediaType.parseMediaType(avatar.getContentType()))
-                .body(avatar.getImageBytes());
+        String url = avatars.get(code, viewer, participantId);
+        return ResponseEntity.status(302).cacheControl(CacheControl.noStore())
+                .location(URI.create(url)).build();
     }
 
     @PostMapping
