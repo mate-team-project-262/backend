@@ -56,3 +56,6 @@ databaseChangeLog:
   - include:
       file: 019-s3-avatars.sql
       relativeToChangelogFile: true
+  - include:
+      file: 020-password-reset-email-limit.sql
+      relativeToChangelogFile: true

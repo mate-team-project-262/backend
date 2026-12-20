@@ -12,6 +12,12 @@ import com.team262.moviematch.model.PasswordResetToken;
 import com.team262.moviematch.repository.PasswordResetTokenRepository;
 import com.team262.moviematch.repository.UserRepository;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import com.team262.moviematch.model.User;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -93,6 +99,47 @@ class PasswordResetIntegrationTest {
         assertThat(resetTokens.findById(storedToken.getId())).isEmpty();
         login(name, oldPassword).andExpect(status().isUnauthorized());
         login(name, newPassword).andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void concurrentRequestsShareOneCooldown(boolean registered) throws Exception {
+        String name = "limit" + UUID.randomUUID().toString().substring(0, 8);
+        String email = name + "@example.com";
+        if (registered) {
+            users.save(new User(email, "unused", name));
+        }
+        var start = new CyclicBarrier(2);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> forgot(email, name + "-a", start));
+            var second = pool.submit(() -> forgot(email.toUpperCase(java.util.Locale.ROOT), name + "-b", start));
+            var responses = List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
+            assertThat(responses).extracting(response -> response.getStatus())
+                    .containsExactlyInAnyOrder(202, 429);
+            for (var response : responses) {
+                if (response.getStatus() == 429) {
+                    assertThat(Long.parseLong(response.getHeader("Retry-After"))).isBetween(1L, 60L);
+                    assertThat(json.readTree(response.getContentAsString()).get("code").asText())
+                            .isEqualTo("TOO_MANY_REQUESTS");
+                } else {
+                    assertThat(response.getContentAsString()).contains("If an account with this email exists");
+                }
+            }
+        }
+        assertThat(resetTokens.findAll().stream().filter(token ->
+                users.findByEmail(email).map(user -> user.getId().equals(token.getUserId())).orElse(false))
+                .count()).isEqualTo(registered ? 1 : 0);
+    }
+
+    private org.springframework.mock.web.MockHttpServletResponse forgot(
+            String email, String ip, CyclicBarrier start) throws Exception {
+        MvcResult token = mvc.perform(get("/auth/csrf")).andReturn();
+        start.await(10, TimeUnit.SECONDS);
+        return mvc.perform(post("/auth/forgot-password")
+                .with(request -> { request.setRemoteAddr(ip); return request; })
+                .session((MockHttpSession) token.getRequest().getSession())
+                .header("X-CSRF-TOKEN", csrf(token)).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new EmailBody(email)))).andReturn().getResponse();
     }
 
     private String csrf(MvcResult result) throws Exception {

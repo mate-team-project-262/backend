@@ -44,3 +44,5 @@ databaseChangeLog:
       file: db/changelog/018-participant-token-hash.yaml
   - include:
       file: db/changelog/019-s3-avatars.sql
+  - include:
+      file: db/changelog/020-password-reset-email-limit.sql
