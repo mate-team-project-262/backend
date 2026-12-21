@@ -8,7 +8,7 @@ public record TmdbTitle(Long tmdbId, ContentType mediaType, String title, Intege
                         String overview, String posterPath, BigDecimal popularity,
                         BigDecimal voteAverage, Integer runtimeMinutes, List<TitleGenre> genres,
                         String director, List<String> creators, List<String> cast, String ageRating,
-                        Long budget, Long revenue, String originalLanguage,
+                        Long budget, Long revenue, String originalLanguage, Integer voteCount,
                         List<CastPhoto> castPhotos) {
     public TmdbTitle {
         genres = genres == null ? List.of() : List.copyOf(genres);
@@ -21,10 +21,10 @@ public record TmdbTitle(Long tmdbId, ContentType mediaType, String title, Intege
                      String overview, String posterPath, BigDecimal popularity,
                      BigDecimal voteAverage, Integer runtimeMinutes, List<TitleGenre> genres,
                      String director, List<String> creators, List<String> cast, String ageRating,
-                     Long budget, Long revenue, String originalLanguage) {
+                     Long budget, Long revenue, String originalLanguage, Integer voteCount) {
         this(tmdbId, mediaType, title, releaseYear, overview, posterPath, popularity,
                 voteAverage, runtimeMinutes, genres, director, creators, cast, ageRating,
-                budget, revenue, originalLanguage, List.of());
+                budget, revenue, originalLanguage, voteCount, List.of());
     }
 
     public TitleCandidate candidate() {

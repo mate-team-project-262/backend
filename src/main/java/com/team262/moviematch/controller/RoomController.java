@@ -1,19 +1,19 @@
 package com.team262.moviematch.controller;
 
+import com.team262.moviematch.config.OpenApiConfig;
+import com.team262.moviematch.config.openapi.FrameworkErrorResponse;
+import com.team262.moviematch.config.openapi.RoomApiExamples;
+import com.team262.moviematch.dto.error.ErrorResponse;
 import com.team262.moviematch.dto.room.request.CreateRoomRequest;
 import com.team262.moviematch.dto.room.request.JoinRoomRequest;
 import com.team262.moviematch.dto.room.response.CreateRoomResponse;
 import com.team262.moviematch.dto.room.response.JoinRoomResponse;
 import com.team262.moviematch.dto.room.response.RoomDetailsResponse;
 import com.team262.moviematch.model.Participant;
-import com.team262.moviematch.model.UserAvatar;
 import com.team262.moviematch.security.CurrentParticipant;
-import com.team262.moviematch.service.RoomService;
 import com.team262.moviematch.service.RoomParticipantAvatarService;
-import com.team262.moviematch.config.OpenApiConfig;
-import com.team262.moviematch.config.openapi.FrameworkErrorResponse;
-import com.team262.moviematch.config.openapi.RoomApiExamples;
-import com.team262.moviematch.dto.error.ErrorResponse;
+import com.team262.moviematch.service.RoomService;
+import com.team262.moviematch.service.lobby.LobbyStreams;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -24,13 +24,13 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import java.io.IOException;
 import java.net.URI;
-import java.time.Duration;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -38,6 +38,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @RestController
 @RequestMapping("/rooms")
@@ -46,19 +47,44 @@ import org.springframework.web.bind.annotation.RestController;
 public class RoomController {
     private final RoomService roomService;
     private final RoomParticipantAvatarService avatars;
+    private final LobbyStreams lobbyStreams;
+
+    @GetMapping(value = "/{code}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @Operation(summary = "Subscribe to lobby changes",
+            description = "Connect using fetch with X-Participant-Token. Refresh GET /rooms/{code} "
+                    + "on ready and room.changed; both events carry {}. Reconnect and poll if the stream drops.",
+            security = @SecurityRequirement(name = OpenApiConfig.PARTICIPANT_TOKEN),
+            responses = {
+                @ApiResponse(responseCode = "200", description = "Lobby event stream",
+                        content = @Content(mediaType = MediaType.TEXT_EVENT_STREAM_VALUE,
+                                schema = @Schema(type = "string"))),
+                @ApiResponse(responseCode = "401", description = "INVALID_TOKEN",
+                        content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                schema = @Schema(implementation = ErrorResponse.class))),
+                @ApiResponse(responseCode = "403", description = "WRONG_ROOM",
+                        content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                schema = @Schema(implementation = ErrorResponse.class))),
+                @ApiResponse(responseCode = "404", description = "ROOM_NOT_FOUND",
+                        content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+                                schema = @Schema(implementation = ErrorResponse.class)))
+            })
+    public ResponseEntity<SseEmitter> lobbyEvents(@PathVariable String code,
+            @CurrentParticipant Participant participant) throws IOException {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.TEXT_EVENT_STREAM)
+                .body(lobbyStreams.subscribe(code, participant));
+    }
 
     @GetMapping("/{code}/participants/{participantId}/avatar")
     @Operation(summary = "Get a room participant's avatar",
             description = "Requires X-Participant-Token for a participant in this room. "
                     + "The target participant must also belong to this room and have a linked account with an avatar. "
-                    + "Use fetch with the token header to load the image; an img element cannot send that header.",
+                    + "Returns a 302 redirect to S3. Use avatarUrl from the room response directly in img src.",
             security = @SecurityRequirement(name = OpenApiConfig.PARTICIPANT_TOKEN))
-    public ResponseEntity<byte[]> participantAvatar(@PathVariable String code,
+    public ResponseEntity<Void> participantAvatar(@PathVariable String code,
             @PathVariable Long participantId, @CurrentParticipant Participant viewer) {
-        UserAvatar avatar = avatars.get(code, viewer, participantId);
-        return ResponseEntity.ok().cacheControl(CacheControl.maxAge(Duration.ofHours(1)).cachePrivate())
-                .contentType(MediaType.parseMediaType(avatar.getContentType()))
-                .body(avatar.getImageBytes());
+        String url = avatars.get(code, viewer, participantId);
+        return ResponseEntity.status(302).cacheControl(CacheControl.noStore())
+                .location(URI.create(url)).build();
     }
 
     @PostMapping
@@ -115,8 +141,7 @@ public class RoomController {
             security = @SecurityRequirement(name = OpenApiConfig.PARTICIPANT_TOKEN), responses = {
                 @ApiResponse(responseCode = "200", description = "Current room state",
                         content = @Content(mediaType = "application/json",
-                                schema = @Schema(implementation = RoomDetailsResponse.class),
-                                examples = @ExampleObject(value = RoomApiExamples.LOBBY_RESPONSE))),
+                                schema = @Schema(implementation = RoomDetailsResponse.class))),
                 @ApiResponse(responseCode = "401", description = "INVALID_TOKEN: the token is missing, blank, unknown "
                         + "or older than 24 hours. Obtain a valid token by creating or joining a room.",
                         content = @Content(mediaType = "application/json",

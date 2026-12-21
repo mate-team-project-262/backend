@@ -10,9 +10,10 @@ import com.team262.moviematch.model.RoomTitle;
 import com.team262.moviematch.model.analytics.AnalyticsEvent;
 import com.team262.moviematch.model.analytics.EventSource;
 import com.team262.moviematch.repository.AnalyticsEventRepository;
-import com.team262.moviematch.repository.ParticipantRepository;
+import com.team262.moviematch.service.ParticipantTokenService;
 import com.team262.moviematch.repository.RoomRepository;
 import com.team262.moviematch.repository.RoomTitleRepository;
+import com.team262.moviematch.service.deck.TitleCatalogImportJob;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,7 +29,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
 /** The whole flow on the stub title source: create, join, start, vote, finish. */
-@SpringBootTest(properties = {"title.source=stub",
+@SpringBootTest(properties = {"title.source=stub", "title.catalog-import-cron=-",
         "spring.liquibase.change-log=classpath:db/changelog/account-h2.yaml",
         "spring.jpa.hibernate.ddl-auto=none",
         "spring.datasource.url=jdbc:h2:mem:accounts;MODE=MySQL;DB_CLOSE_DELAY=-1",
@@ -43,9 +44,10 @@ class BackendAnalyticsEventsIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired AnalyticsEventRepository events;
-    @Autowired ParticipantRepository participants;
+    @Autowired ParticipantTokenService participantTokens;
     @Autowired RoomRepository rooms;
     @Autowired RoomTitleRepository roomTitles;
+    @Autowired TitleCatalogImportJob catalogImport;
 
     private record Game(String code, String hostToken, String guestToken, Long roomId, String gameSessionId,
                         Long hostParticipantId, Long guestParticipantId, List<Long> cardIds, List<Long> tmdbIds) {
@@ -54,6 +56,7 @@ class BackendAnalyticsEventsIntegrationTest {
     @BeforeEach
     void clean() {
         events.deleteAllInBatch();
+        catalogImport.importNextPages();
     }
 
     private String body(ResultActions actions) throws Exception {
@@ -91,9 +94,9 @@ class BackendAnalyticsEventsIntegrationTest {
             voteRaw(code, guestToken, cardIds.get(i), guestLikes.contains(i)).andExpect(status().isOk());
         }
 
-        Long hostId = participants.findByToken(hostToken).orElseThrow().getId();
-        Long guestId = participants.findByToken(guestToken).orElseThrow().getId();
-        Long roomId = participants.findByToken(hostToken).orElseThrow().getRoom().getId();
+        Long hostId = participantTokens.requireParticipant(hostToken).getId();
+        Long guestId = participantTokens.requireParticipant(guestToken).getId();
+        Long roomId = participantTokens.requireParticipant(hostToken).getRoom().getId();
         String gameSessionId = rooms.findByCodeIgnoreCase(code).orElseThrow().getGameSessionId();
         List<Long> tmdbIds = roomTitles.findAllByRoomIdOrderByPositionAsc(roomId).stream()
                 .map(RoomTitle::getTitle).map(title -> title.getTmdbId()).toList();

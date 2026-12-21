@@ -22,6 +22,7 @@ public class AccountDeletionService {
     private final ParticipantRepository participants;
     private final PasswordEncoder passwordEncoder;
     private final PasswordResetService resets;
+    private final AccountAvatarService avatars;
 
     /**
      * Removes the account while preserving shared game data. Active participants become guests;
@@ -29,7 +30,7 @@ public class AccountDeletionService {
      */
     @Transactional
     public void deleteAccount(Long userId, DeleteAccountRequest request) {
-        User user = users.findById(userId).orElseThrow(() ->
+        User user = users.findLockedById(userId).orElseThrow(() ->
                 new UnauthorizedException(ErrorCode.AUTHENTICATION_REQUIRED, "Sign in to continue"));
         if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
             throw new BadRequestException("Current password is incorrect",
@@ -41,6 +42,7 @@ public class AccountDeletionService {
         linkedParticipants.forEach(participant -> participant.setUser(null));
         participants.flush();
 
+        avatars.delete(user);
         users.delete(user);
         users.flush();
     }

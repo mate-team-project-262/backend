@@ -23,7 +23,9 @@ public interface ParticipantRepository extends JpaRepository<Participant, Long> 
     Optional<Participant> findFirstByRoomIdAndIdNotOrderByIdAsc(Long roomId, Long participantId);
 
     @EntityGraph(attributePaths = "room")
-    Optional<Participant> findByToken(String token);
+    Optional<Participant> findByTokenHash(String tokenHash);
+
+    boolean existsByTokenHash(String tokenHash);
 
     long countByRoom(Room room);
 

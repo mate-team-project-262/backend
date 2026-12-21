@@ -109,7 +109,7 @@ Unknown detail IDs fail with the same unavailable exception as provider failures
 The two generic poster assets are under `/demo/poster-movie.svg` and
 `/demo/poster-tv.svg`; they do not require an external image service.
 
-The source is consumed by the internal [room deck service](room-decks.md).
+The background [catalog importer](room-decks.md) consumes the configured source.
 Public deck endpoints and frontend screens remain separate integration tasks.
 
 ## Tests

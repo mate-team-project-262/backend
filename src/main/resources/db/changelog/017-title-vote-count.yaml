@@ -1,0 +1,11 @@
+databaseChangeLog:
+  - changeSet:
+      id: 017-title-vote-count
+      author: team262
+      changes:
+        - addColumn:
+            tableName: titles
+            columns:
+              - column:
+                  name: vote_count
+                  type: INT

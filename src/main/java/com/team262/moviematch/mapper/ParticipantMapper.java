@@ -6,7 +6,6 @@ import com.team262.moviematch.dto.room.response.JoinRoomResponse;
 import com.team262.moviematch.dto.room.response.ParticipantWithTokenDto;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
-import java.time.LocalDateTime;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 
@@ -15,27 +14,23 @@ public interface ParticipantMapper {
 
     @Mapping(target = "name", source = "request.displayName")
     @Mapping(target = "room", source = "room")
-    @Mapping(target = "token", source = "token")
-    @Mapping(target = "tokenCreatedAt", source = "tokenCreatedAt")
+    @Mapping(target = "tokenHash", ignore = true)
+    @Mapping(target = "tokenCreatedAt", ignore = true)
     @Mapping(target = "host", constant = "false")
     @Mapping(target = "id", ignore = true)
-    Participant toParticipant(
-            JoinRoomRequest request,
-            Room room,
-            String token,
-            LocalDateTime tokenCreatedAt
-    );
+    @Mapping(target = "user", ignore = true)
+    Participant toParticipant(JoinRoomRequest request, Room room);
 
-    @Mapping(target = "displayName", source = "name")
-    ParticipantWithTokenDto toParticipantWithTokenDto(
-            Participant participant
-    );
+    @Mapping(target = "displayName", source = "participant.name")
+    @Mapping(target = "token", source = "token")
+    ParticipantWithTokenDto toParticipantWithTokenDto(Participant participant, String token);
 
     @Mapping(target = "code", source = "room.code")
     @Mapping(target = "status", source = "room.status")
-    @Mapping(target = "currentParticipant", source = "participant")
+    @Mapping(target = "currentParticipant", expression = "java(toParticipantWithTokenDto(participant, token))")
     JoinRoomResponse toJoinRoomResponse(
             Room room,
-            Participant participant
+            Participant participant,
+            String token
     );
 }

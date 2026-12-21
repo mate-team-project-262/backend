@@ -107,6 +107,7 @@ class TmdbTitleSourceTest {
         assertThat(title.posterPath()).isEqualTo("/movie.jpg");
         assertThat(title.popularity()).isEqualByComparingTo("123.456");
         assertThat(title.voteAverage()).isEqualByComparingTo("8.25");
+        assertThat(title.voteCount()).isEqualTo(315);
         assertThat(title.runtimeMinutes()).isEqualTo(123);
         assertThat(title.genres()).containsExactly(new TitleGenre(18, "Drama"), new TitleGenre(35, "Comedy"));
         assertThat(title.director()).isEqualTo("A Director, Another Director");
@@ -132,6 +133,7 @@ class TmdbTitleSourceTest {
         assertThat(title.posterPath()).isEqualTo("/tv.jpg");
         assertThat(title.popularity()).isEqualByComparingTo("98.125");
         assertThat(title.voteAverage()).isEqualByComparingTo("9.1");
+        assertThat(title.voteCount()).isEqualTo(178);
         assertThat(title.runtimeMinutes()).isEqualTo(47);
         assertThat(title.genres()).containsExactly(new TitleGenre(18, "Drama"),
                 new TitleGenre(10759, "Action & Adventure"));
@@ -156,6 +158,7 @@ class TmdbTitleSourceTest {
         assertThat(title.posterPath()).isNull();
         assertThat(title.popularity()).isNull();
         assertThat(title.voteAverage()).isNull();
+        assertThat(title.voteCount()).isNull();
         assertThat(title.runtimeMinutes()).isNull();
         assertThat(title.genres()).isEmpty();
         assertThat(title.director()).isNull();

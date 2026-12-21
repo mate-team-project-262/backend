@@ -31,6 +31,8 @@ import org.hibernate.proxy.HibernateProxy;
 @Getter
 @Setter
 public class Title {
+    public static final int MIN_DECK_VOTE_COUNT = 100;
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Setter(AccessLevel.NONE)
@@ -62,6 +64,9 @@ public class Title {
 
     @Column(name = "vote_average", precision = 4, scale = 2)
     private BigDecimal voteAverage;
+
+    @Column(name = "vote_count")
+    private Integer voteCount;
 
     @Column(name = "runtime_minutes")
     private Integer runtimeMinutes;

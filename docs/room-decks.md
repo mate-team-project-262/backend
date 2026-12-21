@@ -1,78 +1,83 @@
 # Room deck preparation
 
-`RoomDeckService.prepare(code, participantId)` returns 20 local title IDs in the
-room's saved order. An overload accepts a room ID. `getTitleIds(code, participantId)`
-returns the same order to participants. These are internal service methods;
-HTTP endpoints and the transition from LOBBY to VOTING are separate tasks.
+The background catalog importer uses the configured title source to populate
+MySQL. The production source is TMDB. It alternates searches with no runtime
+limit and searches capped at 90 minutes, advancing through the pages for
+movies and TV series. Each run requests up to one page per type, with at most
+40 candidates in total, and skips detail requests for already verified titles.
+Catalog entries are unique by `(tmdb_id, media_type)`.
 
-## Service flow
+The importer records the TMDB vote count. Existing entries keep their IDs and
+can qualify for new decks after the importer verifies their vote count.
+Existing room decks and history retain their title references.
 
-1. Find the room through `RoomRepository`; a missing room produces `ROOM_NOT_FOUND`.
-2. Check that the participant belongs to the room and is the host.
-3. Read saved `RoomTitle` entries in position order. Return their IDs when a deck exists.
-4. For an empty deck, check that the room is in LOBBY and create `DiscoverFilters`.
-5. Ask the selector for 20 unique cards of the requested content type.
-6. `RoomDeckStore` looks up each title by TMDB ID and content type, reuses existing
-   titles, maps the details and calls `TitleRepository.saveAll()`.
-7. Create positions 0-19 and call `RoomTitleRepository.saveAll()`.
-8. Set `room.deckBuildStatus` to READY and save the room.
+## Start a game
 
-The public service methods use ordinary Spring `@Transactional` annotations.
-Selection, title saving, room positions and the READY update are one synchronous
-operation. A source or database failure rolls back every database change made by
-that operation. The room remains available for another attempt.
+`POST /rooms/{code}/start` checks the host and claims a build attempt. It
+selects 20 unique titles from MySQL in random order using the room's content
+type, genres and maximum duration. Candidates need a title, overview, poster
+and at least 100 TMDB votes. With multiple selected genres, any one match is
+sufficient. When a maximum duration is set, the runtime must be known,
+positive and within the limit. For TV series, the runtime is per episode.
 
-This simple version keeps a database transaction open during TMDB calls. It has
-no build tokens, leases, background threads, manual locks or automatic retries.
-Concurrent preparation requests can both call TMDB; database unique constraints
-reject duplicate title identities or room positions, and a losing request can
-fail. Sequential repeat requests reuse the stored deck without new TMDB calls.
+The backend saves the chosen order for all participants and moves the room to
+VOTING. Start makes no TMDB request. If fewer than 20 titles qualify, the API
+returns `409 NOT_ENOUGH_TITLES`. The room remains in LOBBY and no partial deck
+is saved. The host can create a new room with broader filters.
 
-## Selection
+A build attempt expires after two minutes. `GET /rooms/{code}` reports an
+expired build as FAILED, and the host can retry. The expired start request
+returns `409 START_FAILED` if the server can still respond.
 
-Discover page 1 supplies the total page and result counts. The selector chooses
-up to four distinct random pages within the configured window and initially
-samples roughly five candidates from each. It reuses page 1 when selected.
-Duplicate candidates and candidates without a poster or description are skipped.
-Details are loaded sequentially; unsuitable details are replaced from the reserve
-or additional pages. The final 20 cards are shuffled before saving.
+## Warm up the catalog before opening traffic
 
-Empty genre and duration preferences impose no corresponding filter. Requested
-genres and duration are checked against the full details. Missing runtime cannot
-satisfy an explicit maximum duration. Both movies and TV series are supported.
+1. For a single-release rollout, use the agreed maintenance window and keep
+   user traffic closed. Apply Liquibase migration `017-title-vote-count` and
+   start the backend with `TITLE_SOURCE=tmdb` and the configured
+   `TMDB_API_KEY`. The importer must populate the same MySQL database that
+   Start reads. `TITLE_CATALOG_IMPORT_CRON` defaults to `0 * * * * *` and
+   accepts `-` to disable the importer. Leave it enabled during warm-up.
+   Existing rows start with `vote_count = NULL` and qualify only after the
+   importer verifies their vote count.
+2. Run the query below for both `MOVIES` and `TV_SERIES`. Check the default
+   filters (empty genre list and no duration cap) and the commonly used UI
+   genres and selections for each type, including 90, 120 and 150 minute
+   caps. Use the genre IDs sent by the UI. Every checked combination must
+   return **at least 20 eligible titles**.
+3. With traffic still closed, create a room using representative filters
+   for each content type and join as a guest. Call `POST /rooms/{code}/start`
+   as host and expect `200`, `VOTING` and `deckSize: 20`. Fetch
+   `GET /rooms/{code}/deck` as host and guest and compare the order of the
+   20 unique cards.
+4. If a count is below 20, keep traffic closed, check the importer logs and
+   database configuration, allow further import runs and repeat the counts.
+   Open traffic after the counts and smoke tests pass.
 
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `DECK_MAX_PAGE_WINDOW` | 50 | Window of pages to sample |
-| `DECK_INITIAL_PAGE_COUNT` | 4 | Initial page diversity |
-| `DECK_MAX_DISCOVER_REQUESTS` | 8 | Maximum page requests |
-| `DECK_MAX_DETAILS_REQUESTS` | 30 | Maximum detail requests |
-| `TMDB_MAX_RESPONSE_BYTES` | 4194304 | Maximum HTTP response body |
+The query uses the same eligibility rules as Start. Set the genre list to
+`''` for any genre or a comma-separated list of UI genre IDs without spaces
+for an OR match. Set the duration cap to `NULL` for any duration.
 
-TMDB connection and read timeouts remain 3s and 5s by default. There is no separate
-overall deck deadline. The request limits prevent unbounded candidate searching.
+```sql
+SET @content_type = 'MOVIES';
+SET @genre_ids = '28,35';
+SET @max_duration = 90;
 
-## Errors
+SELECT COUNT(*) AS eligible_titles
+FROM titles t
+WHERE t.media_type = @content_type
+  AND t.vote_count >= 100
+  AND TRIM(t.title) <> ''
+  AND TRIM(t.overview) <> ''
+  AND TRIM(t.poster_path) <> ''
+  AND (@max_duration IS NULL
+       OR (t.runtime_minutes > 0 AND t.runtime_minutes <= @max_duration))
+  AND (@genre_ids = '' OR EXISTS (
+    SELECT 1
+    FROM title_genres g
+    WHERE g.title_id = t.id AND FIND_IN_SET(g.genre_id, @genre_ids) > 0
+  ));
+```
 
-- `404 ROOM_NOT_FOUND`: the room does not exist.
-- `403 WRONG_ROOM` or `NOT_HOST`: the participant cannot prepare this room.
-- `409 ROOM_NOT_JOINABLE`: an empty deck cannot be prepared outside LOBBY.
-- `409 RESULT_NOT_READY`: a participant reads an empty deck.
-- `409 NOT_ENOUGH_TITLES`: Discover reports too few results or the sampled catalog
-  is exhausted without 20 suitable cards.
-- `503 DECK_SELECTION_LIMIT`: the configured request limit was reached.
-- `502 TMDB_UNAVAILABLE`: a TMDB request or response failed.
+## Automated verification
 
-No partial deck or automatic fallback to stub is returned.
-
-## Database compatibility and tests
-
-Existing Liquibase migrations are retained so databases that already applied them
-continue to start. Legacy build-token and expiry columns are unused by the Java
-model. The deck status retains the existing `deck_build_status` column; READY is
-the deck preparation status, while the room's game status stays LOBBY.
-
-Run `mvn verify` with Docker for unit and MySQL integration tests. Tests cover
-saved order, reuse between participants and rooms, permissions, missing rooms,
-rollback after source/database errors, both content types and candidate filtering.
-Live TMDB tests remain opt-in through `TMDB_LIVE_TESTS` and `DECK_LIVE_TESTS`.
+Run `mvn clean verify` with Docker for the unit and MySQL integration tests.

@@ -1,85 +1,60 @@
 package com.team262.moviematch.security;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+
 import com.team262.moviematch.exception.ErrorCode;
 import com.team262.moviematch.exception.ex.UnauthorizedException;
 import com.team262.moviematch.model.Participant;
-import com.team262.moviematch.service.ParticipantTokenService;
+import java.util.List;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.core.MethodParameter;
-import org.springframework.web.context.request.NativeWebRequest;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
-
-@ExtendWith(MockitoExtension.class)
 class CurrentParticipantArgumentResolverTest {
 
-    @Mock
-    private ParticipantTokenService participantTokenService;
+    private final CurrentParticipantArgumentResolver resolver = new CurrentParticipantArgumentResolver();
 
-    @Mock
-    private NativeWebRequest webRequest;
-
-    @Mock
-    private MethodParameter parameter;
-
-    @InjectMocks
-    private CurrentParticipantArgumentResolver resolver;
-
-    @Test
-    void resolveArgument_missingHeader_throwsException() {
-        when(webRequest.getHeader(CurrentParticipantArgumentResolver.HEADER)).thenReturn(null);
-
-        assertThrows(UnauthorizedException.class, () ->
-                resolver.resolveArgument(parameter, null, webRequest, null)
-        );
-
-        verifyNoInteractions(participantTokenService);
+    @AfterEach
+    void clearContext() {
+        SecurityContextHolder.clearContext();
     }
 
     @Test
-    void resolveArgument_blankHeader_throwsException() {
-        when(webRequest.getHeader(CurrentParticipantArgumentResolver.HEADER)).thenReturn("   ");
+    void returnsAuthenticatedParticipant() {
+        Participant participant = mock(Participant.class);
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(participant, null, List.of()));
 
-        assertThrows(UnauthorizedException.class, () ->
-                resolver.resolveArgument(parameter, null, webRequest, null)
-        );
-
-        verifyNoInteractions(participantTokenService);
+        assertThat(resolver.resolveArgument(null, null, null, null)).isSameAs(participant);
     }
 
     @Test
-    void resolveArgument_invalidOrExpiredToken_throwsException() {
-        String token = "invalid-token";
-
-        when(webRequest.getHeader(CurrentParticipantArgumentResolver.HEADER)).thenReturn(token);
-        when(participantTokenService.requireParticipant(token))
-                .thenThrow(new UnauthorizedException(ErrorCode.INVALID_TOKEN, "Invalid participant token"));
-
-        assertThrows(UnauthorizedException.class, () ->
-                resolver.resolveArgument(parameter, null, webRequest, null)
-        );
+    void rejectsMissingAuthentication() {
+        assertInvalidToken();
     }
 
     @Test
-    void resolveArgument_validToken_returnsParticipant() {
-        String validToken = "c9bf9e57-1685-4c89-bafb-38afcb7b0a6d";
-        Participant mockParticipant = mock(Participant.class);
+    void rejectsAccountPrincipal() {
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated("account-id", null, List.of()));
 
-        when(webRequest.getHeader(CurrentParticipantArgumentResolver.HEADER)).thenReturn(validToken);
-        when(participantTokenService.requireParticipant(validToken)).thenReturn(mockParticipant);
+        assertInvalidToken();
+    }
 
-        Object result = resolver.resolveArgument(parameter, null, webRequest, null);
+    @Test
+    void rejectsUnauthenticatedParticipant() {
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.unauthenticated(mock(Participant.class), null));
 
-        assertNotNull(result);
-        assertEquals(mockParticipant, result);
+        assertInvalidToken();
+    }
+
+    private void assertInvalidToken() {
+        assertThatThrownBy(() -> resolver.resolveArgument(null, null, null, null))
+                .isInstanceOfSatisfying(UnauthorizedException.class,
+                        exception -> assertThat(exception.getCode()).isEqualTo(ErrorCode.INVALID_TOKEN));
     }
 }

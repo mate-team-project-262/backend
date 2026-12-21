@@ -38,7 +38,7 @@ class RoomMapperTest {
         Participant host = participant(room);
         List<Participant> participants = new ArrayList<>(List.of(host));
 
-        var response = mapper.toDetailsResponse(room, participants, 5);
+        var response = mapper.toDetailsResponse(room, participants, 5, room.getDeckBuildStatus());
         participants.clear();
         host.setName("Changed");
 

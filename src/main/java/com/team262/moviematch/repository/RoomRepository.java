@@ -2,14 +2,21 @@ package com.team262.moviematch.repository;
 
 import com.team262.moviematch.model.Room;
 import jakarta.persistence.LockModeType;
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface RoomRepository extends JpaRepository<Room, Long> {
+    @Query(value = """
+            select id from rooms where created_at < :cutoff
+            order by created_at, id limit :batchSize for update
+            """, nativeQuery = true)
+    List<Long> lockExpiredIds(@Param("cutoff") Instant cutoff, @Param("batchSize") int batchSize);
+
     Optional<Room> findByCodeIgnoreCase(String code);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
@@ -18,21 +25,14 @@ public interface RoomRepository extends JpaRepository<Room, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Room> findLockedByCodeIgnoreCase(String code);
 
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
-        update Room r set r.deckBuildStatus = com.team262.moviematch.model.DeckBuildStatus.BUILDING
-        where r.id = :id
-          and r.status = com.team262.moviematch.model.RoomStatus.LOBBY
-          and r.deckBuildStatus in (com.team262.moviematch.model.DeckBuildStatus.IDLE,
-                                    com.team262.moviematch.model.DeckBuildStatus.FAILED)
-        """)
-    int claimDeckBuild(@Param("id") Long id);
-
-    @Modifying(clearAutomatically = true)
-    @Query("""
-        update Room r set r.deckBuildStatus = com.team262.moviematch.model.DeckBuildStatus.FAILED
-        where r.id = :id
+        select r from Room r
+        where r.status = com.team262.moviematch.model.RoomStatus.LOBBY
           and r.deckBuildStatus = com.team262.moviematch.model.DeckBuildStatus.BUILDING
+          and (r.deckBuildToken is null or r.deckBuildExpiresAt is null
+               or r.deckBuildExpiresAt <= :now)
+        order by r.id
         """)
-    int markDeckBuildFailed(@Param("id") Long id);
+    List<Room> findLockedExpiredDeckBuilds(@Param("now") Instant now);
 }

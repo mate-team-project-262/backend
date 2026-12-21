@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -42,12 +41,14 @@ class AccountIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", frontend))
                 .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
-        mvc.perform(options("/rooms")
+        mvc.perform(options("/rooms/K7M2QX/start")
                         .header("Origin", frontend)
-                        .header("Access-Control-Request-Method", "POST"))
+                        .header("Access-Control-Request-Method", "POST")
+                        .header("Access-Control-Request-Headers", "X-Participant-Token"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", frontend))
-                .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
+                .andExpect(header().string("Access-Control-Allow-Credentials", "true"))
+                .andExpect(header().string("Access-Control-Allow-Headers", "X-Participant-Token"));
     }
 
     @Test
@@ -74,10 +75,22 @@ class AccountIntegrationTest {
                 .andExpect(status().isForbidden());
         MvcResult guest = mvc.perform(post("/rooms").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"displayName\":\"Anna\"}")).andExpect(status().isCreated()).andReturn();
-        JsonNode participant = json.readTree(guest.getResponse().getContentAsString()).get("participant");
+        JsonNode room = json.readTree(guest.getResponse().getContentAsString());
+        JsonNode participant = room.get("participant");
+        String roomPath = "/rooms/" + room.get("code").asText();
+        String participantToken = participant.get("token").asText();
+
+        mvc.perform(get("/me").header("X-Participant-Token", participantToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
         MvcResult csrfResult = mvc.perform(get("/auth/csrf")).andExpect(status().isOk()).andReturn();
         MockHttpSession anonymousSession = (MockHttpSession) csrfResult.getRequest().getSession();
         String csrf = json.readTree(csrfResult.getResponse().getContentAsString()).get("token").asText();
+        mvc.perform(post("/me/participants/link").session(anonymousSession)
+                .header("X-CSRF-TOKEN", csrf).header("X-Participant-Token", participantToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+
         String registration = "{\"email\":\" ANNA@example.com \",\"displayName\":\"Anna\",\"password\":\"password123\"}";
         MvcResult registrationResult = mvc.perform(
                 post("/auth/register").session(anonymousSession).header("X-CSRF-TOKEN", csrf)
@@ -87,6 +100,14 @@ class AccountIntegrationTest {
         MockHttpSession registeredSession =
                 (MockHttpSession) registrationResult.getRequest().getSession();
         assertThat(registeredSession.getId()).isNotEqualTo(anonymousSession.getId());
+        mvc.perform(get(roomPath).session(registeredSession))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+        mvc.perform(get(roomPath).session(registeredSession).header("X-Participant-Token", participantToken))
+                .andExpect(status().isOk());
+        mvc.perform(get(roomPath).session(registeredSession))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
         mvc.perform(get("/me").session(registeredSession)).andExpect(status().isOk());
         assertThat(encoder.matches("password123", users.findByEmail("anna@example.com").orElseThrow()
                 .getPasswordHash())).isTrue();
@@ -95,8 +116,14 @@ class AccountIntegrationTest {
         String registeredToken = json.readTree(registeredCsrf.getResponse().getContentAsString())
                 .get("token").asText();
         mvc.perform(post("/me/participants/link").session(registeredSession)
-                .header("X-CSRF-TOKEN", registeredToken)
-                .header("X-Participant-Token", participant.get("token").asText()))
+                .header("X-Participant-Token", participantToken))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/me/participants/link").session(registeredSession)
+                .header("X-CSRF-TOKEN", registeredToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+        mvc.perform(post("/me/participants/link").session(registeredSession)
+                .header("X-CSRF-TOKEN", registeredToken).header("X-Participant-Token", participantToken))
                 .andExpect(status().isNoContent());
         assertThat(participants.findById(participant.get("id").asLong()).orElseThrow().getUser())
                 .isNotNull();

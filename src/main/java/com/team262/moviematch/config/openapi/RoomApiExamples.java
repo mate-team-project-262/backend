@@ -28,12 +28,6 @@ public final class RoomApiExamples {
             {"code":"K7M2QX","status":"LOBBY","currentParticipant":{"id":2,
             "displayName":"Egor","host":false,"token":"7c1487a2-c472-4482-b426-e361409028e7"}}
             """;
-    public static final String LOBBY_RESPONSE = """
-            {"code":"K7M2QX","status":"LOBBY","preferences":{"contentType":"MOVIES",
-            "genreIds":[28,35],"maxDurationMinutes":120},"participantCount":2,"maxParticipants":5,
-            "participants":[{"id":1,"displayName":"Anna","host":true,"avatarUrl":null},
-            {"id":2,"displayName":"Egor","host":false,"avatarUrl":null}]}
-            """;
     public static final String VALIDATION_ERROR = """
             {"code":"VALIDATION_ERROR","message":"Validation failed",
             "fieldErrors":[{"field":"displayName","message":"size must be between 3 and 20"}]}

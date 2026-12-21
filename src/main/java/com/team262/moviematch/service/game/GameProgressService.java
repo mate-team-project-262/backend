@@ -28,6 +28,7 @@ public class GameProgressService {
     private final ParticipantRepository participantRepository;
     private final RoomTitleRepository roomTitleRepository;
     private final VoteRepository voteRepository;
+    private final RoomParticipantAvatarService avatars;
 
     /*
      * Order of errors: 401 (token resolver) -> 404 ROOM_NOT_FOUND -> 403 WRONG_ROOM
@@ -102,7 +103,7 @@ public class GameProgressService {
                                         p.getId(),
                                         0L),
                                 totalCards),
-                        RoomParticipantAvatarService.url(p)))
+                        avatars.url(p)))
                 .toList();
 
         // Count participants that finished voting.

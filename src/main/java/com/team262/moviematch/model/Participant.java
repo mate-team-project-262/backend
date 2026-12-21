@@ -41,8 +41,8 @@ public class Participant {
     @Column(name = "is_host", nullable = false)
     private boolean host;
 
-    @Column(nullable = false, unique = true, length = 36)
-    private String token;
+    @Column(name = "token_hash", nullable = false, unique = true, length = 64)
+    private String tokenHash;
 
     @Column(name = "token_created_at", nullable = false)
     private LocalDateTime tokenCreatedAt;
@@ -50,12 +50,12 @@ public class Participant {
     protected Participant() {
     }
 
-    public Participant(Room room, String name, boolean host, String token,
+    public Participant(Room room, String name, boolean host, String tokenHash,
                        LocalDateTime tokenCreatedAt) {
         this.room = room;
         this.name = name;
         this.host = host;
-        this.token = token;
+        this.tokenHash = tokenHash;
         this.tokenCreatedAt = tokenCreatedAt;
     }
 
@@ -87,12 +87,12 @@ public class Participant {
         this.host = host;
     }
 
-    public String getToken() {
-        return token;
+    public String getTokenHash() {
+        return tokenHash;
     }
 
-    public void setToken(String token) {
-        this.token = token;
+    public void setTokenHash(String tokenHash) {
+        this.tokenHash = tokenHash;
     }
 
     public LocalDateTime getTokenCreatedAt() {

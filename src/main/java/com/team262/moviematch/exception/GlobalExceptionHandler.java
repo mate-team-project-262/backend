@@ -4,7 +4,6 @@ import com.team262.moviematch.dto.error.ErrorResponse;
 import com.team262.moviematch.dto.error.FieldErrorResponse;
 import com.team262.moviematch.exception.ex.BadRequestException;
 import com.team262.moviematch.exception.ex.ConflictException;
-import com.team262.moviematch.exception.ex.DeckBuildException;
 import com.team262.moviematch.exception.ex.ExternalServiceException;
 import com.team262.moviematch.exception.ex.ForbiddenException;
 import com.team262.moviematch.exception.ex.NotFoundException;
@@ -13,6 +12,7 @@ import com.team262.moviematch.exception.ex.ResetRateLimitException;
 import com.team262.moviematch.exception.ex.UnauthorizedException;
 import java.util.List;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.security.core.AuthenticationException;
@@ -77,11 +77,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(NotFoundException.class)
     public ResponseEntity<ErrorResponse> handleNotFoundException(NotFoundException e) {
-        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(buildErrorResponse(
-                e.getCode().name(),
-                e.getMessage(),
-                List.of()
-        ));
+        return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(buildErrorResponse(e.getCode().name(), e.getMessage(), List.of()));
     }
 
     @ExceptionHandler(ConflictException.class)
@@ -106,20 +104,16 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(ForbiddenException.class)
     public ResponseEntity<ErrorResponse> handleForbiddenException(ForbiddenException e) {
-        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(buildErrorResponse(
-                e.getCode().name(),
-                e.getMessage(),
-                List.of()
-        ));
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(buildErrorResponse(e.getCode().name(), e.getMessage(), List.of()));
     }
 
     @ExceptionHandler(UnauthorizedException.class)
     public ResponseEntity<ErrorResponse> handeUnauthorizedException(UnauthorizedException e) {
-        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(buildErrorResponse(
-                e.getCode().name(),
-                e.getMessage(),
-                List.of()
-        ));
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(buildErrorResponse(e.getCode().name(), e.getMessage(), List.of()));
     }
 
     @ExceptionHandler(AuthenticationException.class)
@@ -135,12 +129,6 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleExternalServiceException(ExternalServiceException ex) {
         return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(buildErrorResponse(
                 ex.getCode().name(), "TMDB is unavailable", List.of()));
-    }
-
-    @ExceptionHandler(DeckBuildException.class)
-    public ResponseEntity<ErrorResponse> handleDeckBuildException(DeckBuildException ex) {
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(
-                buildErrorResponse(ex.getCode().name(), ex.getMessage(), List.of()));
     }
 
     @ExceptionHandler(MissingRequestHeaderException.class)

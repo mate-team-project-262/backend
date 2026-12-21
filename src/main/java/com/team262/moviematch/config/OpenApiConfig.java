@@ -4,7 +4,7 @@ import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.info.Info;
 import io.swagger.v3.oas.models.security.SecurityScheme;
-import com.team262.moviematch.security.CurrentParticipantArgumentResolver;
+import com.team262.moviematch.security.ParticipantTokenFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -28,7 +28,8 @@ public class OpenApiConfig {
                                 3. Send this token in the X-Participant-Token header for GET /rooms/{code}.
                                 In Swagger, click Authorize and paste the raw token without the Bearer prefix.
                                 Tokens are valid for 24 hours after issuance.
-                                4. Refresh the lobby with GET, for example every 3 seconds.
+                                4. Open GET /rooms/{code}/events with the same token. Refresh the lobby on ready
+                                and room.changed. Poll GET every 3 seconds while reconnecting.
 
                                 Public lobby access before creating or joining a room is not supported.
                                 Room IDs and other participants' tokens are never returned. Room codes are case-insensitive.
@@ -43,7 +44,7 @@ public class OpenApiConfig {
                         .addSecuritySchemes(PARTICIPANT_TOKEN,
                                 new SecurityScheme().type(SecurityScheme.Type.APIKEY)
                                         .in(SecurityScheme.In.HEADER)
-                                        .name(CurrentParticipantArgumentResolver.HEADER)
+                                        .name(ParticipantTokenFilter.HEADER)
                                         .description("Personal guest participant token. Paste the UUID without Bearer."))
                         .addSecuritySchemes(ACCOUNT_SESSION,
                                 new SecurityScheme().type(SecurityScheme.Type.APIKEY)

@@ -3,7 +3,6 @@ package com.team262.moviematch.service.deck;
 import com.team262.moviematch.model.Title;
 import com.team262.moviematch.repository.TitleRepository;
 import com.team262.moviematch.source.TmdbTitle;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -15,13 +14,14 @@ public class TitleStoreService {
     private final TitleRepository titleRepository;
     private final TitleWriter titleWriter;
 
-    public List<Long> storeAll(List<TmdbTitle> titles) {
-        return titles.stream().map(this::findOrCreate).toList();
-    }
-
     public Long findOrCreate(TmdbTitle title) {
         return titleRepository.findByTmdbIdAndMediaType(title.tmdbId(), title.mediaType())
-                .map(Title::getId)
+                .map(existing -> {
+                    if (existing.getVoteCount() == null && title.voteCount() != null) {
+                        titleRepository.initializeVoteCount(existing.getId(), title.voteCount());
+                    }
+                    return existing.getId();
+                })
                 .orElseGet(() -> createOrReadWinner(title));
     }
 

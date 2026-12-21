@@ -34,6 +34,7 @@ public enum ErrorCode {
     NOT_ENOUGH_TITLES,
     NOT_ENOUGH_PARTICIPANTS,
     ROOM_ALREADY_STARTED,
+    START_FAILED,
     ROOM_NOT_VOTING,
     ALREADY_VOTED,
     RESULT_NOT_READY,
@@ -42,6 +43,5 @@ public enum ErrorCode {
     TOO_MANY_REQUESTS,
 
     //ExternalServiceException
-    TMDB_UNAVAILABLE,
-    DECK_SELECTION_LIMIT
+    TMDB_UNAVAILABLE
 }
