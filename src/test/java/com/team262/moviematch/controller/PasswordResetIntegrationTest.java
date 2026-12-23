@@ -1,6 +1,8 @@
 package com.team262.moviematch.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -9,24 +11,30 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.team262.moviematch.model.PasswordResetToken;
+import com.team262.moviematch.model.User;
 import com.team262.moviematch.repository.PasswordResetTokenRepository;
 import com.team262.moviematch.repository.UserRepository;
 import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import com.team262.moviematch.model.User;
-import java.util.UUID;
-import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.http.MediaType;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -40,12 +48,21 @@ import org.springframework.test.web.servlet.MvcResult;
         "spring.datasource.username=sa", "spring.datasource.password=",
         "management.health.mail.enabled=false"})
 @AutoConfigureMockMvc
+@Import(PasswordResetIntegrationTest.MailExecutorConfiguration.class)
 class PasswordResetIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired UserRepository users;
     @Autowired PasswordResetTokenRepository resetTokens;
     @MockitoBean JavaMailSender mailSender;
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class MailExecutorConfiguration {
+        @Bean
+        SyncTaskExecutor taskExecutor() {
+            return new SyncTaskExecutor();
+        }
+    }
 
     @Test
     void resetsPasswordWithEmailedLinkAndRevokesOldSession() throws Exception {
@@ -111,8 +128,14 @@ class PasswordResetIntegrationTest {
         }
         var start = new CyclicBarrier(2);
         try (var pool = Executors.newFixedThreadPool(2)) {
-            var first = pool.submit(() -> forgot(email, name + "-a", start));
-            var second = pool.submit(() -> forgot(email.toUpperCase(java.util.Locale.ROOT), name + "-b", start));
+            var first = pool.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return forgot(email, name + "-a");
+            });
+            var second = pool.submit(() -> {
+                start.await(10, TimeUnit.SECONDS);
+                return forgot(email.toUpperCase(Locale.ROOT), name + "-b");
+            });
             var responses = List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
             assertThat(responses).extracting(response -> response.getStatus())
                     .containsExactlyInAnyOrder(202, 429);
@@ -129,12 +152,35 @@ class PasswordResetIntegrationTest {
         assertThat(resetTokens.findAll().stream().filter(token ->
                 users.findByEmail(email).map(user -> user.getId().equals(token.getUserId())).orElse(false))
                 .count()).isEqualTo(registered ? 1 : 0);
+        verify(mailSender, times(registered ? 1 : 0)).send(any(SimpleMailMessage.class));
     }
 
-    private org.springframework.mock.web.MockHttpServletResponse forgot(
-            String email, String ip, CyclicBarrier start) throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectedIpDoesNotConsumeEmailCooldown(boolean registered) throws Exception {
+        String name = "ip" + UUID.randomUUID().toString().substring(0, 8);
+        String email = name + "@example.com";
+        if (registered) {
+            users.save(new User(email, "unused", name));
+        }
+        assertThat(forgot(name + "-other@example.com", name + "-a").getStatus()).isEqualTo(202);
+
+        var rejected = forgot(email, name + "-a");
+        assertThat(rejected.getStatus()).isEqualTo(429);
+        assertThat(Long.parseLong(rejected.getHeader("Retry-After"))).isBetween(1L, 11L);
+        verify(mailSender, times(0)).send(any(SimpleMailMessage.class));
+
+        assertThat(forgot(email, name + "-b").getStatus()).isEqualTo(202);
+        var repeated = forgot(email, name + "-b");
+        assertThat(repeated.getStatus()).isEqualTo(429);
+        assertThat(Long.parseLong(repeated.getHeader("Retry-After"))).isBetween(50L, 60L);
+        assertThat(json.readTree(repeated.getContentAsString()).get("code").asText())
+                .isEqualTo("TOO_MANY_REQUESTS");
+        verify(mailSender, times(registered ? 1 : 0)).send(any(SimpleMailMessage.class));
+    }
+
+    private MockHttpServletResponse forgot(String email, String ip) throws Exception {
         MvcResult token = mvc.perform(get("/auth/csrf")).andReturn();
-        start.await(10, TimeUnit.SECONDS);
         return mvc.perform(post("/auth/forgot-password")
                 .with(request -> { request.setRemoteAddr(ip); return request; })
                 .session((MockHttpSession) token.getRequest().getSession())

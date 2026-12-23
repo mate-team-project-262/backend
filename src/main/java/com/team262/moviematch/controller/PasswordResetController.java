@@ -4,8 +4,6 @@ import com.team262.moviematch.config.OpenApiConfig;
 import com.team262.moviematch.dto.account.ForgotPasswordRequest;
 import com.team262.moviematch.dto.account.ResetPasswordRequest;
 import com.team262.moviematch.dto.error.ErrorResponse;
-import com.team262.moviematch.exception.ex.ResetRateLimitException;
-import com.team262.moviematch.service.account.PasswordResetEmailLimit;
 import com.team262.moviematch.service.account.PasswordResetRateLimiter;
 import com.team262.moviematch.service.account.PasswordResetService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -33,7 +31,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class PasswordResetController {
     private final PasswordResetService resets;
     private final PasswordResetRateLimiter limits;
-    private final PasswordResetEmailLimit emailLimit;
 
     public record Accepted(String message) {}
 
@@ -48,9 +45,7 @@ public class PasswordResetController {
     @ApiResponse(responseCode = "429", description = "TOO_MANY_REQUESTS with Retry-After",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public Accepted forgot(@Valid @RequestBody ForgotPasswordRequest request, HttpServletRequest servletRequest) {
-        emailLimit.acquire(request.email());
-        limit("forgot:ip:" + servletRequest.getRemoteAddr(), 10);
-        resets.request(request.email());
+        resets.request(request.email(), servletRequest.getRemoteAddr());
         return new Accepted("If an account with this email exists, we sent instructions.");
     }
 
@@ -61,7 +56,7 @@ public class PasswordResetController {
     @ApiResponse(responseCode = "400", description = "RESET_TOKEN_INVALID",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public void check(@RequestParam String token, HttpServletRequest request) {
-        limit("check:ip:" + request.getRemoteAddr(), 1);
+        limits.require("check:ip:" + request.getRemoteAddr(), 1);
         resets.check(token);
     }
 
@@ -76,14 +71,7 @@ public class PasswordResetController {
     @ApiResponse(responseCode = "409", description = "PASSWORD_NOT_CHANGED",
             content = @Content(schema = @Schema(implementation = ErrorResponse.class)))
     public void reset(@Valid @RequestBody ResetPasswordRequest request, HttpServletRequest servletRequest) {
-        limit("reset:ip:" + servletRequest.getRemoteAddr(), 1);
+        limits.require("reset:ip:" + servletRequest.getRemoteAddr(), 1);
         resets.reset(request.token(), request.newPassword());
-    }
-
-    private void limit(String key, int seconds) {
-        long retry = limits.require(key, seconds);
-        if (retry > 0) {
-            throw new ResetRateLimitException(retry);
-        }
     }
 }

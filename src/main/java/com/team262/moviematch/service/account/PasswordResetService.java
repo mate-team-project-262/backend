@@ -29,9 +29,13 @@ public class PasswordResetService {
     private final PasswordResetTokenRepository tokens;
     private final PasswordEncoder encoder;
     private final ApplicationEventPublisher events;
+    private final PasswordResetEmailLimit emailLimit;
+    private final PasswordResetRateLimiter limits;
 
     @Transactional
-    public void request(String email) {
+    public void request(String email, String remoteAddress) {
+        emailLimit.acquire(email);
+        limits.require("forgot:ip:" + remoteAddress, 10);
         User found = users.findByEmail(email).orElse(null);
         if (found == null) {
             return;
