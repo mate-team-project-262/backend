@@ -61,6 +61,10 @@ public class Room {
     @Column(name = "deck_build_status", nullable = false, length = 16)
     private DeckBuildStatus deckBuildStatus = DeckBuildStatus.IDLE;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "deck_build_error", length = 32)
+    private DeckBuildError deckBuildError;
+
     @Getter
     @Column(name = "deck_build_token", length = 36)
     private String deckBuildToken;
@@ -138,14 +142,26 @@ public class Room {
         return deckBuildStatus;
     }
 
+    public DeckBuildError deckBuildErrorAt(Instant now) {
+        if (deckBuildStatusAt(now) != DeckBuildStatus.FAILED) {
+            return null;
+        }
+        if (deckBuildStatus == DeckBuildStatus.BUILDING) {
+            return DeckBuildError.TIMEOUT;
+        }
+        return deckBuildError == null ? DeckBuildError.START_FAILED : deckBuildError;
+    }
+
     public void beginDeckBuild(String token, Instant expiresAt) {
         deckBuildStatus = DeckBuildStatus.BUILDING;
+        deckBuildError = null;
         deckBuildToken = token;
         deckBuildExpiresAt = expiresAt;
     }
 
-    public void finishDeckBuild(DeckBuildStatus result) {
+    public void finishDeckBuild(DeckBuildStatus result, DeckBuildError error) {
         deckBuildStatus = result;
+        deckBuildError = error;
         deckBuildToken = null;
         deckBuildExpiresAt = null;
     }

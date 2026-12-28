@@ -5,6 +5,7 @@ import com.team262.moviematch.exception.ErrorCode;
 import com.team262.moviematch.exception.ex.ConflictException;
 import com.team262.moviematch.exception.ex.ForbiddenException;
 import com.team262.moviematch.exception.ex.NotFoundException;
+import com.team262.moviematch.model.DeckBuildError;
 import com.team262.moviematch.model.DeckBuildStatus;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
@@ -100,7 +101,7 @@ public class GameStartTxService {
         roomTitleRepository.saveAll(cards);
 
         room.setStatus(RoomStatus.VOTING);
-        room.finishDeckBuild(DeckBuildStatus.READY);
+        room.finishDeckBuild(DeckBuildStatus.READY, null);
         room.setStartedAt(now);
         room.setGameSessionId(UUID.randomUUID().toString());     // analytics: one id per started game
         events.publishEvent(new RoomLobbyChange(room.getId()));
@@ -108,27 +109,27 @@ public class GameStartTxService {
     }
 
     @Transactional
-    public boolean markBuildFailed(StartPlan plan) {
+    public boolean markBuildFailed(StartPlan plan, DeckBuildError reason) {
         Room room = roomRepository.findLockedById(plan.roomId()).orElse(null);
         Instant now = clock.instant();
         if (room == null || !isCurrentBuild(room, plan)) {
             return plan.isExpiredAt(now);
         }
-        boolean expired = room.deckBuildStatusAt(now) == DeckBuildStatus.FAILED;
-        failBuild(room);
-        return expired || plan.isExpiredAt(now);
+        boolean expired = room.deckBuildStatusAt(now) == DeckBuildStatus.FAILED || plan.isExpiredAt(now);
+        failBuild(room, expired ? DeckBuildError.TIMEOUT : reason);
+        return expired;
     }
 
     @Scheduled(cron = "${room.deck-build-recovery-cron:*/15 * * * * *}")
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void recoverExpiredBuilds() {
         for (Room room : roomRepository.findLockedExpiredDeckBuilds(clock.instant())) {
-            failBuild(room);
+            failBuild(room, DeckBuildError.TIMEOUT);
         }
     }
 
-    private void failBuild(Room room) {
-        room.finishDeckBuild(DeckBuildStatus.FAILED);
+    private void failBuild(Room room, DeckBuildError reason) {
+        room.finishDeckBuild(DeckBuildStatus.FAILED, reason);
         events.publishEvent(new RoomLobbyChange(room.getId()));
     }
 

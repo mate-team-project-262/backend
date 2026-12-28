@@ -89,6 +89,7 @@ Success: `200 OK`.
 {
   "code": "K7M2QX", "status": "LOBBY",
   "deckBuildStatus": "IDLE",
+  "deckBuildError": null,
   "preferences": {"contentType": "MOVIES", "genreIds": [28,35], "maxDurationMinutes": 120},
   "participantCount": 2, "maxParticipants": 5,
   "participants": [
@@ -111,7 +112,16 @@ issuance timestamps.
 | `FINISHED` | `READY` | Open results |
 
 GET reports `FAILED` as soon as a build reaches its deadline, even if the
-recovery job has yet to run.
+recovery job has yet to run. `deckBuildError` is always present and is `null`
+when the deck is not `FAILED`. On failure it contains one of:
+
+- `NOT_ENOUGH_TITLES`: fewer than 20 local titles match the room preferences.
+- `TIMEOUT`: the attempt expired (or its build metadata is incomplete).
+- `START_FAILED`: another preparation failure or a legacy failure without a reason.
+
+The reason is persisted, cleared on retry or success, and available to all room
+participants after refresh. Only the host should see the error message and retry
+controls. The HTTP error codes from POST /start are unchanged.
 
 ## Start the game
 

@@ -24,6 +24,7 @@ import com.team262.moviematch.service.game.GameResultService;
 import com.team262.moviematch.service.lobby.RoomLobbyChange;
 import com.team262.moviematch.util.RoomCodeGenerator;
 import java.time.Clock;
+import java.time.Instant;
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
@@ -108,9 +109,10 @@ public class RoomServiceImpl implements RoomService {
             throw new ForbiddenException(ErrorCode.WRONG_ROOM,
                     "Participant does not belong to this room");
         }
+        Instant now = clock.instant();
         return mapper.toDetailsResponse(room,
                 participantRepository.findAllByRoomIdOrderByIdAsc(room.getId()), maxParticipants,
-                room.deckBuildStatusAt(clock.instant()));
+                room.deckBuildStatusAt(now), room.deckBuildErrorAt(now));
     }
 
     private boolean isRoomCodeCollision(DataIntegrityViolationException exception) {

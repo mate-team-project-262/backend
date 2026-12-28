@@ -5,6 +5,7 @@ import com.team262.moviematch.exception.ErrorCode;
 import com.team262.moviematch.exception.ex.ConflictException;
 import com.team262.moviematch.exception.ex.ForbiddenException;
 import com.team262.moviematch.model.ContentType;
+import com.team262.moviematch.model.DeckBuildError;
 import com.team262.moviematch.model.DeckBuildStatus;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
@@ -239,11 +240,21 @@ class GameStartTxServiceTest {
         verify(roomTitleRepository, never()).saveAll(any());
         assertThat(room.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.BUILDING);
 
-        assertThat(service.markBuildFailed(plan)).isTrue();
+        assertThat(service.markBuildFailed(plan, DeckBuildError.START_FAILED)).isTrue();
         assertThat(room.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.FAILED);
+        assertThat(room.deckBuildErrorAt(DEADLINE)).isEqualTo(DeckBuildError.TIMEOUT);
         assertThat(room.getDeckBuildToken()).isNull();
         verify(events).publishEvent(new RoomLobbyChange(1L));
         assertThat(room.getStatus()).isEqualTo(RoomStatus.LOBBY);
+    }
+
+    @Test
+    void legacyFailureWithoutReasonUsesGenericError() {
+        Room room = room();
+        room.setDeckBuildStatus(DeckBuildStatus.FAILED);
+        assertThat(room.deckBuildErrorAt(NOW)).isEqualTo(DeckBuildError.START_FAILED);
+        room.beginDeckBuild(plan.token(), DEADLINE);
+        assertThat(room.deckBuildErrorAt(NOW)).isNull();
     }
 
     @Test
@@ -256,11 +267,12 @@ class GameStartTxServiceTest {
         assertThatThrownBy(() -> service.completeStart(plan, TITLE_IDS))
                 .isInstanceOfSatisfying(ConflictException.class,
                         error -> assertThat(error.getCode()).isEqualTo(ErrorCode.ROOM_ALREADY_STARTED));
-        assertThat(service.markBuildFailed(plan)).isFalse();
+        assertThat(service.markBuildFailed(plan, DeckBuildError.START_FAILED)).isFalse();
         verify(roomTitleRepository, never()).saveAll(any());
         assertThat(room.getStatus()).isEqualTo(RoomStatus.LOBBY);
         assertThat(room.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.BUILDING);
         assertThat(room.getDeckBuildToken()).isEqualTo("attempt-b");
+        assertThat(room.deckBuildErrorAt(NOW)).isNull();
         verifyNoInteractions(events);
     }
 }

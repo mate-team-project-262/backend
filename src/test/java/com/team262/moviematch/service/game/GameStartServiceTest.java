@@ -4,6 +4,7 @@ import com.team262.moviematch.dto.room.response.StartGameResponse;
 import com.team262.moviematch.exception.ErrorCode;
 import com.team262.moviematch.exception.ex.ConflictException;
 import com.team262.moviematch.model.ContentType;
+import com.team262.moviematch.model.DeckBuildError;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.RoomStatus;
 import com.team262.moviematch.repository.TitleRepository;
@@ -68,7 +69,7 @@ class GameStartServiceTest {
                 Limit.of(20));
         order.verify(tx).completeStart(plan, ids);
 
-        verify(tx, never()).markBuildFailed(any());
+        verify(tx, never()).markBuildFailed(any(), any());
     }
 
     @Test
@@ -82,7 +83,7 @@ class GameStartServiceTest {
         assertThatThrownBy(() -> service.start("K7M2QX", participant))
                 .isSameAs(boom);
 
-        verify(tx).markBuildFailed(plan);
+        verify(tx).markBuildFailed(plan, DeckBuildError.START_FAILED);
         verify(tx, never()).completeStart(any(), any());
     }
 
@@ -96,12 +97,12 @@ class GameStartServiceTest {
         when(titles.findRandomDeckIds(any(), anyInt(), any(), anyBoolean(), any(), any())).thenThrow(original);
 
         doThrow(new RuntimeException("db down"))
-                .when(tx).markBuildFailed(plan);
+                .when(tx).markBuildFailed(plan, DeckBuildError.NOT_ENOUGH_TITLES);
 
         assertThatThrownBy(() -> service.start("K7M2QX", participant))
                 .isSameAs(original);
 
-        verify(tx).markBuildFailed(plan);
+        verify(tx).markBuildFailed(plan, DeckBuildError.NOT_ENOUGH_TITLES);
     }
 
 
@@ -109,7 +110,7 @@ class GameStartServiceTest {
     void catalogReadFailureAfterDeadline_returnsStartFailed() {
         when(tx.claimStart(any(), any())).thenReturn(plan);
         when(titles.findRandomDeckIds(any(), anyInt(), any(), anyBoolean(), any(), any())).thenThrow(new DataAccessResourceFailureException("db down"));
-        when(tx.markBuildFailed(plan)).thenReturn(true);
+        when(tx.markBuildFailed(plan, DeckBuildError.START_FAILED)).thenReturn(true);
 
         assertThatThrownBy(() -> service.start("K7M2QX", participant))
                 .isInstanceOfSatisfying(ConflictException.class,
@@ -126,6 +127,6 @@ class GameStartServiceTest {
                 .isInstanceOf(ConflictException.class);
 
         verifyNoInteractions(titles);
-        verify(tx, never()).markBuildFailed(any());
+        verify(tx, never()).markBuildFailed(any(), any());
     }
 }
