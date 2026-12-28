@@ -105,7 +105,7 @@ class RoomControllerTest {
     void resolvesCurrentParticipantAndSerializesLobbyWithoutTokens() throws Exception {
         when(tokens.requireParticipant("host-token")).thenReturn(currentParticipant);
         when(rooms.getLobby("K7M2QX", currentParticipant)).thenReturn(
-                new RoomDetailsResponse("K7M2QX", RoomStatus.LOBBY, DeckBuildStatus.IDLE, defaults, 1, 5,
+                new RoomDetailsResponse("K7M2QX", RoomStatus.LOBBY, DeckBuildStatus.IDLE, null, defaults, 1, 5,
                         List.of(new ParticipantDto(7, "Host", true, null))));
         mvc.perform(get("/rooms/K7M2QX").header("X-Participant-Token", "  host-token  "))
                 .andExpect(status().isOk())

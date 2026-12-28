@@ -19,6 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.team262.moviematch.dto.room.request.JoinRoomRequest;
 import com.team262.moviematch.model.ContentType;
+import com.team262.moviematch.model.DeckBuildError;
 import com.team262.moviematch.model.DeckBuildStatus;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
@@ -185,7 +186,7 @@ class LobbyStreamsIntegrationTest {
         Participant participant = tokens.requireParticipant(host);
         StartPlan plan = startTx.claimStart("ABC234", participant);
         awaitBody(hostStream, READY + CHANGED);
-        expectDeckBuildStatus("ABC234", guest, "BUILDING");
+        expectDeckBuildStatus("ABC234", guest, "BUILDING", null);
 
         startTx.completeStart(plan, titleIds);
         awaitBody(hostStream, READY + CHANGED + CHANGED);
@@ -194,7 +195,9 @@ class LobbyStreamsIntegrationTest {
         subscribe("ABC234", guest);
         mvc.perform(get("/rooms/ABC234").header(TOKEN_HEADER, guest))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VOTING"))
-                .andExpect(jsonPath("$.deckBuildStatus").value("READY"));
+                .andExpect(jsonPath("$.deckBuildStatus").value("READY"))
+                .andExpect(jsonPath("$.deckBuildError").hasJsonPath())
+                .andExpect(jsonPath("$.deckBuildError").value(org.hamcrest.Matchers.nullValue()));
     }
 
     @Test
@@ -210,7 +213,7 @@ class LobbyStreamsIntegrationTest {
         });
         streams.heartbeat();
         awaitBody(stream, READY + HEARTBEAT);
-        expectDeckBuildStatus("ABC234", guest, "IDLE");
+        expectDeckBuildStatus("ABC234", guest, "IDLE", null);
 
         doAnswer(query -> {
             awaitBody(stream, READY + HEARTBEAT + CHANGED);
@@ -220,7 +223,11 @@ class LobbyStreamsIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("NOT_ENOUGH_TITLES"));
         awaitBody(stream, READY + HEARTBEAT + CHANGED + CHANGED);
-        expectDeckBuildStatus("ABC234", guest, "FAILED");
+        expectDeckBuildStatus("ABC234", guest, "FAILED", "NOT_ENOUGH_TITLES");
+        StartPlan retry = startTx.claimStart("ABC234", participant);
+        expectDeckBuildStatus("ABC234", guest, "BUILDING", null);
+        assertThat(startTx.markBuildFailed(retry, DeckBuildError.START_FAILED)).isFalse();
+        expectDeckBuildStatus("ABC234", guest, "FAILED", "START_FAILED");
     }
 
     @Test
@@ -245,11 +252,12 @@ class LobbyStreamsIntegrationTest {
         awaitBody(stream, READY + HEARTBEAT);
         assertThat(rooms.findById(expired.roomId()).orElseThrow().getDeckBuildStatus())
                 .isEqualTo(DeckBuildStatus.BUILDING);
+        expectDeckBuildStatus("ABC234", guest, "FAILED", "TIMEOUT");
         awaitBody(otherStream, READY + HEARTBEAT);
 
         startTx.recoverExpiredBuilds();
         awaitBody(stream, READY + HEARTBEAT + CHANGED);
-        expectDeckBuildStatus("ABC234", guest, "FAILED");
+        expectDeckBuildStatus("ABC234", guest, "FAILED", "TIMEOUT");
 
         startTx.recoverExpiredBuilds();
         streams.heartbeat();
@@ -259,11 +267,11 @@ class LobbyStreamsIntegrationTest {
 
         StartPlan retry = startTx.claimStart("ABC234", participant);
         awaitBody(stream, READY + HEARTBEAT + CHANGED + HEARTBEAT + CHANGED);
-        assertThat(startTx.markBuildFailed(expired)).isTrue();
+        assertThat(startTx.markBuildFailed(expired, DeckBuildError.NOT_ENOUGH_TITLES)).isTrue();
         streams.heartbeat();
         awaitBody(stream, READY + HEARTBEAT + CHANGED + HEARTBEAT + CHANGED + HEARTBEAT);
         assertThat(rooms.findById(retry.roomId()).orElseThrow().getDeckBuildToken()).isEqualTo(retry.token());
-        expectDeckBuildStatus("ABC234", guest, "BUILDING");
+        expectDeckBuildStatus("ABC234", guest, "BUILDING", null);
     }
 
     @Test
@@ -298,9 +306,11 @@ class LobbyStreamsIntegrationTest {
         assertThat(body(timedOut)).isEqualTo(READY);
     }
 
-    private void expectDeckBuildStatus(String code, String token, String buildStatus) throws Exception {
+    private void expectDeckBuildStatus(String code, String token, String buildStatus, String error) throws Exception {
         mvc.perform(get("/rooms/{code}", code).header(TOKEN_HEADER, token))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.deckBuildStatus").value(buildStatus));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.deckBuildStatus").value(buildStatus))
+                .andExpect(jsonPath("$.deckBuildError").hasJsonPath())
+                .andExpect(jsonPath("$.deckBuildError").value(error));
     }
 
     private MvcResult subscribe(String code, String token) throws Exception {

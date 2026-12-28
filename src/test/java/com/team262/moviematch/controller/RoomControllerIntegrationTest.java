@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.team262.moviematch.MySqlTestConfiguration;
 import com.team262.moviematch.dto.room.request.CreateRoomRequest;
 import com.team262.moviematch.model.ContentType;
+import com.team262.moviematch.model.DeckBuildError;
 import com.team262.moviematch.model.DeckBuildStatus;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
@@ -445,16 +446,18 @@ class RoomControllerIntegrationTest {
         assertThat(currentRoom().getDeckBuildExpiresAt()).isEqualTo(abandoned.expiresAt());
         assertThat(currentRoom().getDeckBuildToken()).isEqualTo(abandoned.token());
         assertThat(roomTitles.countByRoomId(abandoned.roomId())).isZero();
-        expectLobbyStatus(host, "BUILDING");
+        expectLobbyStatus(host, "BUILDING", null);
 
         time.set(abandoned.expiresAt());
-        expectLobbyStatus(host, "FAILED");
+        expectLobbyStatus(host, "FAILED", "TIMEOUT");
         assertThat(currentRoom().getDeckBuildStatus()).isEqualTo(DeckBuildStatus.BUILDING);
 
         start(host).andExpect(status().isOk()).andExpect(jsonPath("$.deckSize").value(20));
         mvc.perform(get("/rooms/K7M2QX").header("X-Participant-Token", host))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("VOTING"))
-                .andExpect(jsonPath("$.deckBuildStatus").value("READY"));
+                .andExpect(jsonPath("$.deckBuildStatus").value("READY"))
+                .andExpect(jsonPath("$.deckBuildError").hasJsonPath())
+                .andExpect(jsonPath("$.deckBuildError").value(org.hamcrest.Matchers.nullValue()));
         assertThat(roomTitles.countByRoomId(abandoned.roomId())).isEqualTo(20);
         assertThat(currentRoom().getDeckBuildToken()).isNull();
     }
@@ -478,6 +481,7 @@ class RoomControllerIntegrationTest {
             Room recovered = rooms.findById(roomId).orElseThrow();
             assertThat(recovered.getStatus()).isEqualTo(RoomStatus.LOBBY);
             assertThat(recovered.getDeckBuildStatus()).isEqualTo(DeckBuildStatus.FAILED);
+            assertThat(recovered.deckBuildErrorAt(abandoned.expiresAt())).isEqualTo(DeckBuildError.TIMEOUT);
             assertThat(recovered.getDeckBuildToken()).isNull();
         }
     }
@@ -495,6 +499,7 @@ class RoomControllerIntegrationTest {
                 .andExpect(jsonPath("$.code").value("START_FAILED"))
                 .andExpect(jsonPath("$.fieldErrors").isEmpty());
         assertThat(currentRoom().getDeckBuildStatus()).isEqualTo(DeckBuildStatus.FAILED);
+        expectLobbyStatus(host, "FAILED", "TIMEOUT");
         assertThat(roomTitles.countByRoomId(currentRoom().getId())).isZero();
     }
 
@@ -531,7 +536,7 @@ class RoomControllerIntegrationTest {
             original.get(10, TimeUnit.SECONDS).andExpect(status().isConflict())
                     .andExpect(jsonPath("$.code").value("START_FAILED"));
             assertThat(currentRoom().getDeckBuildToken()).isEqualTo(retry.token());
-            expectLobbyStatus(host, "BUILDING");
+            expectLobbyStatus(host, "BUILDING", null);
             assertThat(roomTitles.countByRoomId(retry.roomId())).isZero();
         }
     }
@@ -577,7 +582,7 @@ class RoomControllerIntegrationTest {
 
         start(host).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("NOT_ENOUGH_TITLES"));
-        expectLobbyStatus(host, "FAILED");
+        expectLobbyStatus(host, "FAILED", "NOT_ENOUGH_TITLES");
         assertThat(roomTitles.countByRoomId(currentRoom().getId())).isZero();
     }
 
@@ -600,10 +605,12 @@ class RoomControllerIntegrationTest {
         return mvc.perform(post("/rooms/K7M2QX/start").header("X-Participant-Token", host));
     }
 
-    private void expectLobbyStatus(String host, String buildStatus) throws Exception {
+    private void expectLobbyStatus(String host, String buildStatus, String error) throws Exception {
         mvc.perform(get("/rooms/K7M2QX").header("X-Participant-Token", host))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LOBBY"))
-                .andExpect(jsonPath("$.deckBuildStatus").value(buildStatus));
+                .andExpect(jsonPath("$.deckBuildStatus").value(buildStatus))
+                .andExpect(jsonPath("$.deckBuildError").hasJsonPath())
+                .andExpect(jsonPath("$.deckBuildError").value(error));
     }
 
     private String join(String name) throws Exception {

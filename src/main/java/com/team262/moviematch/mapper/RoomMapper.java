@@ -7,6 +7,7 @@ import com.team262.moviematch.dto.room.response.ParticipantDto;
 import com.team262.moviematch.dto.room.response.ParticipantWithTokenDto;
 import com.team262.moviematch.dto.room.response.PreferencesResponse;
 import com.team262.moviematch.dto.room.response.RoomDetailsResponse;
+import com.team262.moviematch.model.DeckBuildError;
 import com.team262.moviematch.model.DeckBuildStatus;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.model.Room;
@@ -67,6 +68,7 @@ public abstract class RoomMapper {
     @Mapping(target = "maxParticipants", source = "maxParticipants")
     @Mapping(target = "participants", expression = "java(List.copyOf(toParticipants(participants)))")
     @Mapping(target = "deckBuildStatus", source = "deckBuildStatus")
+    @Mapping(target = "deckBuildError", source = "deckBuildError")
     public abstract RoomDetailsResponse toDetailsResponse(Room room, List<Participant> participants, int maxParticipants,
-                                         DeckBuildStatus deckBuildStatus);
+                                         DeckBuildStatus deckBuildStatus, DeckBuildError deckBuildError);
 }

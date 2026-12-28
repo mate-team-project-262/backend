@@ -119,7 +119,8 @@ class LocalTitleCatalogIntegrationTest {
                 .andExpect(jsonPath("$.code").value("NOT_ENOUGH_TITLES"));
         mvc.perform(get("/rooms/{code}", shortCode).header(TOKEN, shortHost)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("LOBBY"))
-                .andExpect(jsonPath("$.deckBuildStatus").value("FAILED"));
+                .andExpect(jsonPath("$.deckBuildStatus").value("FAILED"))
+                .andExpect(jsonPath("$.deckBuildError").value("NOT_ENOUGH_TITLES"));
         assertThat(roomTitles.countByRoomId(roomId(shortCode))).isZero();
         verifyNoInteractions(source);
     }

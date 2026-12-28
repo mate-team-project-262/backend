@@ -1,6 +1,7 @@
 package com.team262.moviematch.service.game;
 
 import com.team262.moviematch.dto.room.response.StartGameResponse;
+import com.team262.moviematch.model.DeckBuildError;
 import com.team262.moviematch.model.Participant;
 import com.team262.moviematch.exception.ErrorCode;
 import com.team262.moviematch.exception.ex.ConflictException;
@@ -32,16 +33,19 @@ public class GameStartService {
             }
             return tx.completeStart(plan, titleIds);
         } catch (RuntimeException e) {
-            if (markFailedQuietly(plan)) {
+            DeckBuildError reason = e instanceof ConflictException conflict
+                    && conflict.getCode() == ErrorCode.NOT_ENOUGH_TITLES
+                    ? DeckBuildError.NOT_ENOUGH_TITLES : DeckBuildError.START_FAILED;
+            if (markFailedQuietly(plan, reason)) {
                 throw GameStartTxService.startTimedOut();
             }
             throw e;
         }
     }
 
-    private boolean markFailedQuietly(StartPlan plan) {
+    private boolean markFailedQuietly(StartPlan plan, DeckBuildError reason) {
         try {
-            return tx.markBuildFailed(plan);
+            return tx.markBuildFailed(plan, reason);
         } catch (RuntimeException e) {
             log.error("Could not mark deck build as FAILED for room {}", plan.roomId(), e);
             return false;

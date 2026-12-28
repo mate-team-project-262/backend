@@ -1,0 +1,15 @@
+databaseChangeLog:
+  - changeSet:
+      id: 021-deck-build-error
+      author: team262
+      changes:
+        - addColumn:
+            tableName: rooms
+            columns:
+              - column:
+                  name: deck_build_error
+                  type: VARCHAR(32)
+      rollback:
+        - dropColumn:
+            tableName: rooms
+            columnName: deck_build_error
